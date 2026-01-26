@@ -881,15 +881,15 @@ set_bkgnd_surface_prop(struct ivishell *shell)
     wl_list_for_each(output, &compositor->output_list, link) {
         if (!count)
         {
-            x = output->x;
-            y = output->y;
+            x = output->pos.c.x;
+            y = output->pos.c.y;
             count++;
         }
-        dest_width = output->x + output->width;
+        dest_width = output->pos.c.x + output->width;
         if (output->height > dest_height)
             dest_height = output->height;
-        weston_log("set_bkgnd_surface_prop: o_name:%s x:%d y:%d o_width:%d o_height:%d\n",
-                   output->name, output->x, output->y, output->width, output->height);
+        weston_log("set_bkgnd_surface_prop: o_name:%s x:%f y:%f o_width:%d o_height:%d\n",
+                   output->name, output->pos.c.x, output->pos.c.y, output->width, output->height);
     }
 
     w_surface = view->surface;
@@ -2197,7 +2197,7 @@ launch_client_process(void *data)
       setenv(IVI_CLIENT_ENABLE_CURSOR_ENV_NAME, option, 0x1);
     }
 
-    shell->client = weston_client_start(shell->compositor,
+    shell->client = wet_client_start(shell->compositor,
                                         shell->ivi_client_name);
 
     shell->client_destroy_listener.notify = ivi_shell_client_destroy;
@@ -2236,6 +2236,40 @@ static int load_id_agent_module(struct ivishell *shell)
     free(id_agent_module);
 
     return 0;
+}
+
+static int load_art_input_policy_module(struct ivishell *shell)
+{
+    int return_code = -1;
+    struct weston_config *config = wet_get_config(shell->compositor);
+    struct weston_config_section *section;
+    char *input_policy_module = NULL;
+
+    int (*input_policy_module_init)(struct ivishell *shell) = NULL;
+
+    section = weston_config_get_section(config, "ivi-shell", NULL, NULL);
+
+    if (weston_config_section_get_string(section, "ivi-input-policy-module",
+                                         &input_policy_module, NULL) < 0) {
+        /* input policy shall follow weston default, that is all the viewable region is considered input */
+        weston_log("ivi-controller: No ivi-input-policy-module set\n");
+        return_code = 0;
+    } else {
+        input_policy_module_init = weston_load_module(input_policy_module, "art_input_policy_module_init", MODULEDIR);
+        if (!input_policy_module_init) {
+            weston_log("ivi-controller: Loading of art-input-policy module fails\n");
+        }
+        else if (input_policy_module_init(shell) != 0) {
+            weston_log("ivi-controller: Initialization of art-input-policy module failed\n");
+        } else {
+            return_code = 0;
+        }
+
+        if (input_policy_module)
+        free(input_policy_module);
+    }
+
+    return return_code;
 }
 
 WL_EXPORT int
@@ -2281,6 +2315,11 @@ wet_module_init(struct weston_compositor *compositor,
         destroy_screen_ids(shell);
         free(shell);
         return -1;
+    }
+
+    /* Load input policy */
+    if (load_art_input_policy_module(shell) < 0) {
+        weston_log("ivi-controller: art-input-policy module not loaded\n");
     }
 
     if (shell->bkgnd_surface_id && shell->ivi_client_name) {

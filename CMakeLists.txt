@@ -27,8 +27,9 @@ include(GNUInstallDirs)
 
 SET(IVI_EXTENSION_VERSION 2.3.2)
 SET(ILM_API_VERSION 2.3.2)
+SET(ILM_API_MAJOR_VERSION 2)
 
-SET(LIBWESTON_VER 12)
+SET(LIBWESTON_VER 13)
 
 SET( CMAKE_C_FLAGS  "${CMAKE_C_FLAGS} -Wall -Wextra -Wno-unused-parameter" )
 SET( CMAKE_CXX_FLAGS  "${CMAKE_CXX_FLAGS} -Wall -Wextra -Wno-unused-parameter" )
@@ -45,6 +46,8 @@ add_subdirectory(ivi-layermanagement-examples)
 add_subdirectory(ivi-layermanagement-api/ilmInput)
 add_subdirectory(ivi-input-modules/ivi-input-controller)
 add_subdirectory(ivi-id-agent-modules/ivi-id-agent)
+add_subdirectory(ivi-input-policy-modules/ivi-input-policy-controller)
+add_subdirectory(ivi-layermanagement-api/ilmInputPolicy)
 
 
 #=============================================================================================

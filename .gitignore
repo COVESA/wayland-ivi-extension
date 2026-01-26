@@ -3,3 +3,10 @@
 *patch
 *.pdf
 *build*
+
+
+.vscode/
+CMakeUserPresets.json
+conanfile*
+shell_utils.py
+weston-ivi.ini
