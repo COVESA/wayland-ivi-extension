@@ -25,6 +25,7 @@
 #include <string.h>
 
 #include <weston.h>
+#include <libweston/version.h>
 #include <ivi-layout-export.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -808,16 +809,25 @@ input_ctrl_touch_clear_focus(struct seat_ctx *ctx_seat)
 
 static void
 touch_grab_down(struct weston_touch_grab *grab, const struct timespec *time,
-                int touch_id, wl_fixed_t x, wl_fixed_t y)
+                int touch_id,
+#if WESTON_VERSION_MAJOR >= 13
+                struct weston_coord_global pos)
+#else
+                wl_fixed_t x, wl_fixed_t y)
+#endif
 {
     struct seat_ctx *seat = wl_container_of(grab, seat, touch_grab);
+#if WESTON_VERSION_MAJOR < 13
     struct weston_coord_global pos;
+#endif
 
     /* if touch device has no focused view, there is nothing to do*/
     if (grab->touch->focus == NULL)
         return;
 
+#if WESTON_VERSION_MAJOR < 13
     pos.c = weston_coord_from_fixed(x, y);
+#endif
     input_ctrl_touch_set_west_focus(seat, grab->touch, time, touch_id, pos);
 }
 
@@ -844,11 +854,17 @@ touch_grab_up(struct weston_touch_grab *grab, const struct timespec *time,
 
 static void
 touch_grab_motion(struct weston_touch_grab *grab, const struct timespec *time, int touch_id,
+#if WESTON_VERSION_MAJOR >= 13
+                  struct weston_coord_global pos)
+#else
                   wl_fixed_t x, wl_fixed_t y)
+#endif
 {
+#if WESTON_VERSION_MAJOR < 13
     struct weston_coord_global pos;
 
     pos.c = weston_coord_from_fixed(x, y);
+#endif
     weston_touch_send_motion(grab->touch, time, touch_id, pos);
 }
 
