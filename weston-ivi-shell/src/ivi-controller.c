@@ -553,7 +553,7 @@ controller_surface_sync(struct wl_client *client,
     struct ivi_layout_surface *layout_surface;
     struct ivisurface *ivisurf;
     (void)client;
-    struct notification *noti;
+    struct notification *noti, *noti_tmp;
 
     layout_surface = lyt->get_surface_from_id(surface_id);
     if (!layout_surface) {
@@ -579,7 +579,7 @@ controller_surface_sync(struct wl_client *client,
         noti->resource = resource;
         break;
     case IVI_WM_SYNC_REMOVE:
-        wl_list_for_each(noti, &ivisurf->notification_list, layout_link)
+        wl_list_for_each_safe(noti, noti_tmp, &ivisurf->notification_list, layout_link)
         {
             if (noti->resource == resource) {
                 wl_list_remove(&noti->link);
@@ -994,7 +994,7 @@ controller_layer_sync(struct wl_client *client,
     struct ivi_layout_layer *layout_layer;
     struct ivilayer *ivilayer;
     (void)client;
-    struct notification *noti;
+    struct notification *noti, *noti_tmp;
 
     layout_layer = lyt->get_layer_from_id(layer_id);
     if (!layout_layer) {
@@ -1022,7 +1022,7 @@ controller_layer_sync(struct wl_client *client,
     case IVI_WM_SYNC_REMOVE:
         ivilayer = get_layer(&ctrl->shell->list_layer, layout_layer);
 
-        wl_list_for_each(noti, &ivilayer->notification_list, layout_link)
+        wl_list_for_each_safe(noti, noti_tmp, &ivilayer->notification_list, layout_link)
         {
             if (noti->resource == resource) {
                 wl_list_remove(&noti->link);
