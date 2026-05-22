@@ -17,6 +17,8 @@
  *
  ****************************************************************************/
 #include <stdio.h>
+#include <inttypes.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <stdbool.h>
 #include <arpa/inet.h>
@@ -154,8 +156,8 @@ save_as_png(const char *filename,
             int32_t height,
             uint32_t format)
 {
-    int32_t image_stride = 0;
-    int32_t image_size = 0;
+    int64_t image_stride = 0;
+    int64_t image_size = 0;
     char *image_buffer = NULL;
     int32_t row = 0;
     int32_t col = 0;
@@ -186,12 +188,17 @@ save_as_png(const char *filename,
     }
 
     bytes_per_pixel = has_alpha ? 4 : 3;
-    image_stride = (((width * bytes_per_pixel) + 3) & ~3);
+    image_stride = (((int64_t)width * bytes_per_pixel) + 3) & ~3LL;
     image_size = image_stride * height;
+    if (image_size <= 0 || image_size > 256 * 1024 * 1024LL) {
+        fprintf(stderr, "image size out of range: %" PRId64 " bytes\n", image_size);
+        fclose(info.outfile);
+        return -1;
+    }
 
-    image_buffer = malloc(image_size);
+    image_buffer = malloc((size_t)image_size);
     if (image_buffer == NULL) {
-        fprintf(stderr, "failed to allocate %d bytes for image buffer: %m\n",
+        fprintf(stderr, "failed to allocate %" PRId64 " bytes for image buffer: %m\n",
                 image_size);
         return -1;
     }
