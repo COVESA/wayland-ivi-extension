@@ -1216,6 +1216,10 @@ bind_ivi_input(struct wl_client *client, void *data,
     int32_t is_default_seat = ILM_FALSE;
 
     resource = wl_resource_create(client, &ivi_input_interface, 1, id);
+    if (resource == NULL) {
+        wl_client_post_no_memory(client);
+        return;
+    }
     wl_resource_set_implementation(resource, &input_implementation,
                                    ctx, unbind_resource_controller);
 
