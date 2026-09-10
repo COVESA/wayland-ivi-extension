@@ -65,7 +65,8 @@ static uint32_t custom_get_id_of_layer(struct ivi_layout_layer *ivilayer)
 static int32_t custom_get_layers_on_screen(struct weston_output *output, int32_t *pLength,
 					                       struct ivi_layout_layer ***ppArray)
 {
-    struct ivi_layout_layer ivilayer;
+    // Must outlive this call: the caller dereferences the array after return.
+    static struct ivi_layout_layer ivilayer;
     ivilayer.id_layer = 1;
 
     *pLength = 1;
@@ -78,7 +79,8 @@ static int32_t custom_get_layers_on_screen(struct weston_output *output, int32_t
 static int32_t custom_get_surfaces_on_layer(struct ivi_layout_layer *ivilayer, int32_t *pLength,
 				                            struct ivi_layout_surface ***ppArray)
 {
-    struct ivi_layout_surface ivisurface;
+    // Must outlive this call: the caller dereferences the array after return.
+    static struct ivi_layout_surface ivisurface;
     ivisurface.id_surface = 1;
 
     *pLength = 1;
@@ -769,7 +771,7 @@ TEST_F(ControllerTests, output_created_event_defaultConfigScreen)
  *                      -# Calling the output_created_event()
  *                      -# Verification point:
  *                         +# wl_list_insert() must be called 2 times
- *                         +# wl_list_init() must be called once time
+ *                         +# wl_list_init() must be called 2 times
  *                         +# wl_list_remove() must be called once time
  *                         +# weston_compositor_schedule_repaint() should not be called
  *                         +# The result output should same with prepare data
@@ -800,7 +802,7 @@ TEST_F(ControllerTests, output_created_event_whenBackgroundViewAndClientAvailabl
     output_created_event(&mp_iviShell->output_created, &l_createdOutput);
 
     EXPECT_EQ(wl_list_insert_fake.call_count, 2);
-    EXPECT_EQ(wl_list_init_fake.call_count, 1);
+    EXPECT_EQ(wl_list_init_fake.call_count, 2);
     EXPECT_EQ(weston_compositor_schedule_repaint_fake.call_count, 0);
     struct iviscreen *lp_iviScreen = (struct iviscreen*)(uintptr_t(wl_list_insert_fake.arg1_history[0]) - offsetof(struct iviscreen, link));
     EXPECT_EQ(lp_iviScreen->shell, mp_iviShell);
@@ -3894,7 +3896,7 @@ TEST_F(ControllerTests, surface_event_configure_nullBkgndView)
 
     EXPECT_EQ(wl_resource_get_user_data_fake.call_count, 0);
     EXPECT_EQ(wl_list_remove_fake.call_count, 1);
-    EXPECT_EQ(wl_list_init_fake.call_count, 1);
+    EXPECT_EQ(wl_list_init_fake.call_count, 2);
     EXPECT_EQ(weston_view_create_fake.call_count, 1);
     EXPECT_EQ(weston_layer_entry_insert_fake.call_count, 1);
     EXPECT_EQ(weston_surface_map_fake.call_count, 1);

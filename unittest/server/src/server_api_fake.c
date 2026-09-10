@@ -110,7 +110,7 @@ DEFINE_FAKE_VOID_FUNC(weston_keyboard_end_grab, struct weston_keyboard *);
 DEFINE_FAKE_VOID_FUNC(weston_pointer_end_grab, struct weston_pointer *);
 DEFINE_FAKE_VOID_FUNC(weston_touch_end_grab, struct weston_touch *);
 DEFINE_FAKE_VOID_FUNC(weston_output_schedule_repaint, struct weston_output *);
-DEFINE_FAKE_VALUE_FUNC(pixman_bool_t, pixman_region32_union, pixman_region32_t *, pixman_region32_t *, pixman_region32_t *);
+DEFINE_FAKE_VALUE_FUNC(pixman_bool_t, pixman_region32_union, pixman_region32_t *, const pixman_region32_t *, const pixman_region32_t *);
 
 DEFINE_FAKE_VALUE_FUNC(struct weston_buffer *, weston_buffer_from_resource, struct weston_compositor *, struct wl_resource *);
 DEFINE_FAKE_VOID_FUNC(weston_view_geometry_dirty, struct weston_view *);
