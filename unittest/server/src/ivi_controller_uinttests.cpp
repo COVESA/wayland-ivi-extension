@@ -581,10 +581,11 @@ TEST_F(ControllerTests, surface_event_create_idDifferentBkgnSurfaceId)
  *                      -# Mocking the get_id_of_surface() does return an invalid ID in first call, an valid ID in second call
  *                      -# Mocking the weston_surface_get_desktop_surface() does return an object
  *                      -# Calling the surface_event_create()
+ *                      -# Verification point: nothing is created yet, because
+ *                         allocation is deferred to desktop_surface_configured
+ *                      -# Calling the desktop_surface_event_configure()
  *                      -# Verification point:
- *                         +# get_id_of_surface() must be called 2 times
  *                         +# get_properties_of_surface() must be called once time
- *                         +# surface_get_weston_surface() must be called once time
  *                         +# surface_add_listener() must be called once time
  *                         +# wl_resource_post_event() must be called {OBJECT_NUMBER} times with opcode IVI_WM_SURFACE_CREATED
  *                         +# The result output should same with prepare data
@@ -603,16 +604,28 @@ TEST_F(ControllerTests, surface_event_create_EventCreateADesktopSurface)
     struct weston_desktop_surface *lp_westonDesktopSurface = (struct weston_desktop_surface*) 0xFFFFFFFF; // a fake valid address
     SET_RETURN_SEQ(weston_surface_get_desktop_surface, &lp_westonDesktopSurface, 1);
 
+    /* A desktop surface without an ID yet is not created here: allocation and
+     * creation are deferred to the first desktop_surface_configured event, so
+     * that the client has had time to supply its title and app-id.
+     */
     surface_event_create(&mp_iviShell->surface_created, &l_layoutSurface);
 
-    EXPECT_EQ(get_id_of_surface_fake.call_count, 2);
+    EXPECT_EQ(get_id_of_surface_fake.call_count, 1);
+    EXPECT_EQ(get_properties_of_surface_fake.call_count, 0);
+    EXPECT_EQ(surface_add_listener_fake.call_count, 0);
+    EXPECT_EQ(wl_resource_post_event_fake.call_count, 0);
+    EXPECT_EQ(0, g_SurfaceCreatedCount);
+
+    /* The deferred configure event performs the allocation and the creation. */
+    desktop_surface_event_configure(&mp_iviShell->desktop_surface_configured, &l_layoutSurface);
+
     EXPECT_EQ(get_properties_of_surface_fake.call_count, 1);
-    EXPECT_EQ(surface_get_weston_surface_fake.call_count, 2);
     EXPECT_EQ(surface_add_listener_fake.call_count, 1);
     EXPECT_EQ(wl_resource_post_event_fake.call_count, OBJECT_NUMBER);
     EXPECT_EQ(wl_resource_post_event_fake.arg1_history[0], IVI_WM_SURFACE_CREATED);
     EXPECT_EQ(wl_resource_post_event_fake.arg1_history[1], IVI_WM_SURFACE_CREATED);
     EXPECT_EQ(OBJECT_NUMBER, g_SurfaceCreatedCount);
+    ASSERT_NE(wl_list_init_fake.arg0_history[0], nullptr);
     struct ivisurface *lp_iviSurf = (struct ivisurface*)(uintptr_t(wl_list_init_fake.arg0_history[0]) - offsetof(struct ivisurface, notification_list));
     EXPECT_EQ(lp_iviSurf->shell, mp_iviShell);
     EXPECT_EQ(lp_iviSurf->layout_surface, &l_layoutSurface);
