@@ -1580,6 +1580,14 @@ surface_committed(struct wl_listener *listener, void *data)
     ivisurf->frame_count++;
 }
 
+static bool
+is_bkgnd_surface(struct ivishell *shell, uint32_t id_surface)
+{
+    return shell->bkgnd_surface_id >= 0 &&
+           id_surface != IVI_INVALID_ID &&
+           shell->bkgnd_surface_id == (int32_t)id_surface;
+}
+
 static struct ivisurface*
 create_surface(struct ivishell *shell,
                struct ivi_layout_surface *layout_surface,
@@ -1605,7 +1613,7 @@ create_surface(struct ivishell *shell,
     surface = lyt->surface_get_weston_surface(layout_surface);
     wl_signal_add(&surface->commit_signal, &ivisurf->committed);
 
-    if (shell->bkgnd_surface_id != (int32_t)id_surface) {
+    if (!is_bkgnd_surface(shell, id_surface)) {
         wl_list_insert(&shell->list_surface, &ivisurf->link);
 
         wl_list_for_each(controller, &shell->list_controller, link) {
@@ -1716,7 +1724,7 @@ surface_event_create(struct wl_listener *listener, void *data)
         return;
     }
 
-    if (shell->bkgnd_surface_id != (int32_t)id_surface)
+    if (!is_bkgnd_surface(shell, id_surface))
         wl_signal_emit(&shell->ivisurface_created_signal, ivisurf);
 }
 
@@ -1744,7 +1752,8 @@ remove_bkgnd_surface(struct ivishell *shell, struct ivisurface *ivisurf)
         shell->bkgnd_view = NULL;
     }
 
-    remove_common_surface(ivisurf);
+    if (ivisurf)
+        remove_common_surface(ivisurf);
     shell->bkgnd_surface = NULL;
 }
 
@@ -1779,7 +1788,7 @@ surface_event_remove(struct wl_listener *listener, void *data)
     id_surface = shell->interface->get_id_of_surface(layout_surface);
 
     if (ivisurf == NULL) {
-        if (shell->bkgnd_surface_id == (int32_t)id_surface)
+        if (is_bkgnd_surface(shell, id_surface))
             remove_bkgnd_surface(shell, shell->bkgnd_surface);
         else
             weston_log("id_surface is not created yet\n");
@@ -1804,9 +1813,9 @@ surface_event_configure(struct wl_listener *listener, void *data)
     w_surface = lyt->surface_get_weston_surface(layout_surface);
     surface_id = lyt->get_id_of_surface(layout_surface);
 
-    if (shell->bkgnd_surface_id == (int32_t)surface_id) {
+    if (is_bkgnd_surface(shell, surface_id)) {
 
-        if (!shell->bkgnd_view) {
+        if (!shell->bkgnd_view && shell->bkgnd_layer.view_list.link.next) {
             wl_list_init(&shell->bkgnd_transform.link);
             shell->bkgnd_view = weston_view_create(w_surface);
             weston_layer_entry_insert(&shell->bkgnd_layer.view_list,
