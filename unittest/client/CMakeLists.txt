@@ -18,7 +18,6 @@
 ############################################################################
 
 CMAKE_MINIMUM_REQUIRED(VERSION 2.6...3.22)
-cmake_policy(SET CMP0046 OLD)
 
 PROJECT(ilm_client_unittest)
 
@@ -73,17 +72,14 @@ ENDIF()
 
 ADD_EXECUTABLE(unittest-ilm-common ${SRC_COMMON_FILES} ${SRC_IVI_COMMON_FILES})
 TARGET_LINK_LIBRARIES(unittest-ilm-common ${LIBS})
-ADD_DEPENDENCIES(unittest-ilm-common ${LIBS})
 INSTALL(TARGETS unittest-ilm-common DESTINATION bin)
 
 ADD_EXECUTABLE(unittest-ilm-input ${SRC_COMMON_FILES} ${SRC_IVI_INPUT_FILES})
 TARGET_LINK_LIBRARIES(unittest-ilm-input ${LIBS})
-ADD_DEPENDENCIES(unittest-ilm-input ${LIBS})
 INSTALL(TARGETS unittest-ilm-input DESTINATION bin)
 
 ADD_EXECUTABLE(unittest-ilm-control ${SRC_COMMON_FILES} ${SRC_IVI_CONTROL_FILES})
 TARGET_LINK_LIBRARIES(unittest-ilm-control ${LIBS})
-ADD_DEPENDENCIES(unittest-ilm-control ${LIBS})
 INSTALL(TARGETS unittest-ilm-control DESTINATION bin)
 
 ADD_TEST(Unittest-ilm-common unittest-ilm-common)

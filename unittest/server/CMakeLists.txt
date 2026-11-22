@@ -18,7 +18,6 @@
 ############################################################################
 
 CMAKE_MINIMUM_REQUIRED(VERSION 2.6...3.22)
-cmake_policy(SET CMP0046 OLD)
 
 PROJECT(ilm_server_unittest)
 
@@ -96,17 +95,17 @@ ENDIF()
 
 ADD_EXECUTABLE(unittest-ivi-controller ${SRC_CONTROLLER_FILES} ${SRC_COMMON_FILES})
 TARGET_LINK_LIBRARIES(unittest-ivi-controller ${LIBS})
-ADD_DEPENDENCIES(unittest-ivi-controller ${LIBS} ivi-controller)
+ADD_DEPENDENCIES(unittest-ivi-controller ivi-controller)
 INSTALL(TARGETS unittest-ivi-controller DESTINATION bin)
 
 ADD_EXECUTABLE(unittest-ivi-input-controller ${SRC_INPUT_CONTROLLER_FILES} ${SRC_COMMON_FILES})
 TARGET_LINK_LIBRARIES(unittest-ivi-input-controller ${LIBS})
-ADD_DEPENDENCIES(unittest-ivi-input-controller ${LIBS} ivi-input-controller)
+ADD_DEPENDENCIES(unittest-ivi-input-controller ivi-input-controller)
 INSTALL(TARGETS unittest-ivi-input-controller DESTINATION bin)
 
 ADD_EXECUTABLE(unittest-ivi-id-agent ${SRC_ID_AGENT_FILES} ${SRC_COMMON_FILES})
 TARGET_LINK_LIBRARIES(unittest-ivi-id-agent ${LIBS})
-ADD_DEPENDENCIES(unittest-ivi-id-agent ${LIBS} ivi-id-agent)
+ADD_DEPENDENCIES(unittest-ivi-id-agent ivi-id-agent)
 INSTALL(TARGETS unittest-ivi-id-agent DESTINATION bin)
 
 ADD_TEST(Unittest-ivi-controller unittest-ivi-controller)
