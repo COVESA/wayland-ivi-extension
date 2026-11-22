@@ -1904,7 +1904,7 @@ desktop_surface_event_configure(struct wl_listener *listener, void *data)
 
         if (ivisurf == NULL)
             weston_log("failed to create surface");
-        else if (shell->bkgnd_surface_id != (int32_t)surface_id)
+        else if (!is_bkgnd_surface(shell, surface_id))
             wl_signal_emit(&shell->ivisurface_created_signal, ivisurf);
     }
 
