@@ -26,6 +26,20 @@
 #include <libweston/desktop.h>
 #include "weston.h"
 #include "common_fake_api.h"
+#include <wayland-version.h>
+
+/*
+ * libwayland 1.24 added const to the object argument of several getters
+ * (upstream commit bdba21e, "server: add const qualifier to function arguments
+ * where possible"). The fakes have to match whichever header is installed,
+ * otherwise they conflict with its declarations.
+ */
+#if WAYLAND_VERSION_MAJOR > 1 || \
+    (WAYLAND_VERSION_MAJOR == 1 && WAYLAND_VERSION_MINOR >= 24)
+#define WL_FAKE_CONST const
+#else
+#define WL_FAKE_CONST
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -61,7 +75,7 @@ DECLARE_FAKE_VALUE_FUNC(struct wl_resource *, wl_resource_from_link, struct wl_l
 DECLARE_FAKE_VALUE_FUNC(struct wl_client *, wl_resource_get_client, struct wl_resource *);
 DECLARE_FAKE_VALUE_FUNC(struct wl_list *, wl_resource_get_link, struct wl_resource *);
 DECLARE_FAKE_VALUE_FUNC(void *, wl_resource_get_user_data, struct wl_resource *);
-DECLARE_FAKE_VALUE_FUNC(int, wl_resource_get_version, struct wl_resource *);
+DECLARE_FAKE_VALUE_FUNC(int, wl_resource_get_version, WL_FAKE_CONST struct wl_resource *);
 DECLARE_FAKE_VOID_FUNC(weston_layer_entry_remove, struct weston_layer_entry *);
 DECLARE_FAKE_VOID_FUNC(weston_layer_set_position, struct weston_layer *, enum weston_layer_position );
 DECLARE_FAKE_VOID_FUNC(weston_view_destroy, struct weston_view *);
@@ -95,7 +109,7 @@ DECLARE_FAKE_VOID_FUNC(weston_touch_start_grab, struct weston_touch *, struct we
 DECLARE_FAKE_VOID_FUNC(weston_view_from_global_fixed, struct weston_view *, wl_fixed_t, wl_fixed_t, wl_fixed_t *, wl_fixed_t *);
 DECLARE_FAKE_VOID_FUNC(wl_client_add_destroy_listener, struct wl_client *, struct wl_listener *);
 DECLARE_FAKE_VOID_FUNC(wl_client_destroy, struct wl_client *);
-DECLARE_FAKE_VOID_FUNC(wl_client_get_credentials, struct wl_client *, pid_t *, uid_t *, gid_t *);
+DECLARE_FAKE_VOID_FUNC(wl_client_get_credentials, WL_FAKE_CONST struct wl_client *, pid_t *, uid_t *, gid_t *);
 DECLARE_FAKE_VOID_FUNC(wl_client_post_no_memory, struct wl_client *);
 DECLARE_FAKE_VOID_FUNC(wl_resource_destroy, struct wl_resource *);
 DECLARE_FAKE_VOID_FUNC(wl_resource_post_no_memory, struct wl_resource *);
@@ -110,9 +124,9 @@ DECLARE_FAKE_VOID_FUNC(wl_array_release, struct wl_array *);
 DECLARE_FAKE_VOID_FUNC(wl_list_init, struct wl_list *);
 DECLARE_FAKE_VOID_FUNC(wl_list_remove, struct wl_list *);
 DECLARE_FAKE_VALUE_FUNC(int, wl_list_empty, const struct wl_list *);
-DECLARE_FAKE_VALUE_FUNC(int32_t, wl_shm_buffer_get_stride, struct wl_shm_buffer *);
-DECLARE_FAKE_VALUE_FUNC(int32_t, wl_shm_buffer_get_width, struct wl_shm_buffer *);
-DECLARE_FAKE_VALUE_FUNC(int32_t, wl_shm_buffer_get_height, struct wl_shm_buffer *);
+DECLARE_FAKE_VALUE_FUNC(int32_t, wl_shm_buffer_get_stride, WL_FAKE_CONST struct wl_shm_buffer *);
+DECLARE_FAKE_VALUE_FUNC(int32_t, wl_shm_buffer_get_width, WL_FAKE_CONST struct wl_shm_buffer *);
+DECLARE_FAKE_VALUE_FUNC(int32_t, wl_shm_buffer_get_height, WL_FAKE_CONST struct wl_shm_buffer *);
 DECLARE_FAKE_VALUE_FUNC(void *, wl_shm_buffer_get_data, struct wl_shm_buffer *);
 DECLARE_FAKE_VALUE_FUNC(int, wl_list_length, const struct wl_list *);
 DECLARE_FAKE_VOID_FUNC_VARARG(wl_client_post_implementation_error,struct wl_client *, char const *, ...);

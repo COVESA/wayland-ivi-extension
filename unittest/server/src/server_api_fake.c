@@ -50,7 +50,7 @@ DEFINE_FAKE_VALUE_FUNC(struct wl_resource *, wl_resource_from_link, struct wl_li
 DEFINE_FAKE_VALUE_FUNC(struct wl_client *, wl_resource_get_client, struct wl_resource *);
 DEFINE_FAKE_VALUE_FUNC(struct wl_list *, wl_resource_get_link, struct wl_resource *);
 DEFINE_FAKE_VALUE_FUNC(void *, wl_resource_get_user_data, struct wl_resource *);
-DEFINE_FAKE_VALUE_FUNC(int, wl_resource_get_version, struct wl_resource *);
+DEFINE_FAKE_VALUE_FUNC(int, wl_resource_get_version, WL_FAKE_CONST struct wl_resource *);
 DEFINE_FAKE_VOID_FUNC(weston_layer_entry_remove, struct weston_layer_entry *);
 DEFINE_FAKE_VOID_FUNC(weston_layer_set_position, struct weston_layer *, enum weston_layer_position );
 DEFINE_FAKE_VOID_FUNC(weston_view_destroy, struct weston_view *);
@@ -84,7 +84,7 @@ DEFINE_FAKE_VOID_FUNC(weston_touch_start_grab, struct weston_touch *, struct wes
 DEFINE_FAKE_VOID_FUNC(weston_view_from_global_fixed, struct weston_view *, wl_fixed_t, wl_fixed_t, wl_fixed_t *, wl_fixed_t *);
 DEFINE_FAKE_VOID_FUNC(wl_client_add_destroy_listener, struct wl_client *, struct wl_listener *);
 DEFINE_FAKE_VOID_FUNC(wl_client_destroy, struct wl_client *);
-DEFINE_FAKE_VOID_FUNC(wl_client_get_credentials, struct wl_client *, pid_t *, uid_t *, gid_t *);
+DEFINE_FAKE_VOID_FUNC(wl_client_get_credentials, WL_FAKE_CONST struct wl_client *, pid_t *, uid_t *, gid_t *);
 DEFINE_FAKE_VOID_FUNC(wl_client_post_no_memory, struct wl_client *);
 DEFINE_FAKE_VOID_FUNC(wl_resource_destroy, struct wl_resource *);
 DEFINE_FAKE_VOID_FUNC(wl_resource_post_no_memory, struct wl_resource *);
@@ -100,9 +100,9 @@ DEFINE_FAKE_VOID_FUNC(wl_array_init, struct wl_array *);
 DEFINE_FAKE_VOID_FUNC(wl_array_release, struct wl_array *);
 DEFINE_FAKE_VALUE_FUNC(int, wl_list_empty, const struct wl_list *);
 
-DEFINE_FAKE_VALUE_FUNC(int32_t, wl_shm_buffer_get_stride, struct wl_shm_buffer *);
-DEFINE_FAKE_VALUE_FUNC(int32_t, wl_shm_buffer_get_width, struct wl_shm_buffer *);
-DEFINE_FAKE_VALUE_FUNC(int32_t, wl_shm_buffer_get_height, struct wl_shm_buffer *);
+DEFINE_FAKE_VALUE_FUNC(int32_t, wl_shm_buffer_get_stride, WL_FAKE_CONST struct wl_shm_buffer *);
+DEFINE_FAKE_VALUE_FUNC(int32_t, wl_shm_buffer_get_width, WL_FAKE_CONST struct wl_shm_buffer *);
+DEFINE_FAKE_VALUE_FUNC(int32_t, wl_shm_buffer_get_height, WL_FAKE_CONST struct wl_shm_buffer *);
 DEFINE_FAKE_VALUE_FUNC(void *, wl_shm_buffer_get_data, struct wl_shm_buffer *);
 DEFINE_FAKE_VOID_FUNC_VARARG(wl_client_post_implementation_error,struct wl_client *, char const *, ...);
 
