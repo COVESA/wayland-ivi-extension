@@ -27,6 +27,10 @@ IF(NOT gtest_FOUND)
 ENDIF()
 
 IF(BUILD_UNIT_TESTS)
+    # The fff-generated fakes do not always match the libweston/libwayland
+    # signatures they stand in for. GCC 14 and later reject that by default
+    # (-Wincompatible-pointer-types is an error), so keep it a warning here.
+    SET(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wno-error=incompatible-pointer-types")
     enable_testing()
     add_subdirectory(client)
     add_subdirectory(server)
