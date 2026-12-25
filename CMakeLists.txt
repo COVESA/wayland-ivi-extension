@@ -45,6 +45,9 @@ add_subdirectory(ivi-layermanagement-examples)
 add_subdirectory(ivi-layermanagement-api/ilmInput)
 add_subdirectory(ivi-input-modules/ivi-input-controller)
 add_subdirectory(ivi-id-agent-modules/ivi-id-agent)
+# Must be called at the top level so the suites registered under unittest/ are
+# visible to ctest from the build root.
+enable_testing()
 add_subdirectory(unittest)
 
 
