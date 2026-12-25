@@ -37,7 +37,7 @@
 #include <sys/mman.h>
 
 #include <weston.h>
-#include <libweston-desktop/libweston-desktop.h>
+#include <libweston/desktop.h>
 #include "ivi-wm-server-protocol.h"
 #include "ivi-controller.h"
 
@@ -470,8 +470,8 @@ controller_surface_screenshot(struct wl_client *client,
         goto err;
     }
 
-    result = lyt->surface_get_size(layout_surface, &width, &height, &stride);
-    if ((result != IVI_SUCCEEDED) || !width || !height || !stride) {
+    lyt->surface_get_size(layout_surface, &width, &height, &stride);
+    if (!width || !height || !stride) {
         ivi_screenshot_send_error(screenshot, IVI_SCREENSHOT_ERROR_NO_CONTENT, 
                 "surface_screenshot: surface does not have content");
         goto err;
@@ -874,6 +874,7 @@ set_bkgnd_surface_prop(struct ivishell *shell)
     compositor = shell->compositor;
 
     wl_list_remove(&shell->bkgnd_transform.link);
+    wl_list_init(&shell->bkgnd_transform.link);
     weston_matrix_init(&shell->bkgnd_transform.matrix);
 
     /*find the available screen's resolution*/
@@ -900,17 +901,24 @@ set_bkgnd_surface_prop(struct ivishell *shell)
     dest_rect.width = dest_width;
     dest_rect.height = dest_height;
 
-    calc_trans_matrix(&source_rect, &dest_rect,
-                      &shell->bkgnd_transform.matrix);
-    weston_matrix_translate(&shell->bkgnd_transform.matrix, x, y, 0.0f);
+    /* Only update transformation of view and repain the surface
+     * when size of destination bigger than 0. The destination is 0 when
+     * there isn't any outputs, don't need to repaint.
+     */
+    if (dest_rect.width != 0 && dest_rect.height != 0) {
+        calc_trans_matrix(&source_rect, &dest_rect,
+                    &shell->bkgnd_transform.matrix);
+        weston_matrix_translate(&shell->bkgnd_transform.matrix, x, y, 0.0f);
 
-    weston_log("set_bkgnd_surface_prop: x:%d y:%d s_width:%d s_height:%d d_width:%d d_height:%d\n",
-               x, y, src_width, src_height, dest_width, dest_height);
+        weston_log("set_bkgnd_surface_prop: x:%d y:%d s_width:%d s_height:%d d_width:%d d_height:%d\n",
+                x, y, src_width, src_height, dest_width, dest_height);
 
-    wl_list_insert(&view->geometry.transformation_list,
-                   &shell->bkgnd_transform.link);
-    weston_view_update_transform(view);
-    ivi_weston_surface_schedule_repaint(w_surface);
+        wl_list_insert(&view->geometry.transformation_list,
+                    &shell->bkgnd_transform.link);
+        weston_view_geometry_dirty(view);
+        weston_view_update_transform(view);
+        ivi_weston_surface_schedule_repaint(w_surface);
+    }
 }
 
 static void
@@ -1713,47 +1721,71 @@ surface_event_create(struct wl_listener *listener, void *data)
 }
 
 static void
-surface_event_remove(struct wl_listener *listener, void *data)
+remove_common_surface(struct ivisurface *ivisurf)
 {
-    struct ivishell *shell = wl_container_of(listener, shell, surface_removed);
-    struct ivicontroller *controller = NULL;
-    struct ivisurface *ivisurf = NULL;
-    struct ivi_layout_surface *layout_surface =
-           (struct ivi_layout_surface *) data;
-    uint32_t id_surface = 0;
     struct notification *noti, *next;
 
-    ivisurf = get_surface(&shell->list_surface, layout_surface);
-    if (ivisurf == NULL) {
-        weston_log("id_surface is not created yet\n");
-        return;
-    }
-
-    wl_signal_emit(&shell->ivisurface_removed_signal, ivisurf);
-    wl_list_for_each_safe(noti, next, &ivisurf->notification_list, layout_link)
-    {
+    wl_list_for_each_safe(noti, next, &ivisurf->notification_list, layout_link) {
         wl_list_remove(&noti->link);
         wl_list_remove(&noti->layout_link);
         free(noti);
     }
 
-    wl_list_remove(&ivisurf->link);
-    wl_list_remove(&ivisurf->property_changed.link);
     wl_list_remove(&ivisurf->committed.link);
     free(ivisurf);
+}
 
-    id_surface = shell->interface->get_id_of_surface(layout_surface);
-
-    if ((shell->bkgnd_surface_id == (int32_t)id_surface) &&
-         shell->bkgnd_view) {
+static void 
+remove_bkgnd_surface(struct ivishell *shell, struct ivisurface *ivisurf)
+{
+    if (shell->bkgnd_view) {
         weston_layer_entry_remove(&shell->bkgnd_view->layer_link);
         weston_view_destroy(shell->bkgnd_view);
+        shell->bkgnd_view = NULL;
     }
+
+    remove_common_surface(ivisurf);
+    shell->bkgnd_surface = NULL;
+}
+
+static void 
+remove_ivi_surface(struct ivishell *shell,
+        struct ivisurface *ivisurf, uint32_t id_surface)
+{
+    struct ivicontroller *controller = NULL;
+
+    wl_signal_emit(&shell->ivisurface_removed_signal, ivisurf);
 
     wl_list_for_each(controller, &shell->list_controller, link) {
         if (controller->resource)
             ivi_wm_send_surface_destroyed(controller->resource, id_surface);
     }
+
+    wl_list_remove(&ivisurf->link);
+    wl_list_remove(&ivisurf->property_changed.link);
+    remove_common_surface(ivisurf);
+}
+
+static void
+surface_event_remove(struct wl_listener *listener, void *data)
+{
+    struct ivishell *shell = wl_container_of(listener, shell, surface_removed);
+    struct ivisurface *ivisurf = NULL;
+    struct ivi_layout_surface *layout_surface =
+           (struct ivi_layout_surface *) data;
+    uint32_t id_surface = 0;
+
+    ivisurf = get_surface(&shell->list_surface, layout_surface);
+    id_surface = shell->interface->get_id_of_surface(layout_surface);
+
+    if (ivisurf == NULL) {
+        if (shell->bkgnd_surface_id == (int32_t)id_surface)
+            remove_bkgnd_surface(shell, shell->bkgnd_surface);
+        else
+            weston_log("id_surface is not created yet\n");
+    }
+    else
+        remove_ivi_surface(shell, ivisurf, id_surface);
 }
 
 static void
@@ -1770,13 +1802,8 @@ surface_event_configure(struct wl_listener *listener, void *data)
     struct weston_surface *w_surface;
 
     w_surface = lyt->surface_get_weston_surface(layout_surface);
-    /* ivi_shell only emits the surface configured event when
-       it has the content and new size of buffer. Otherwise,
-       when the id-agent set the surface id for surface. */
-    if (!weston_surface_has_content(w_surface))
-        return;
-
     surface_id = lyt->get_id_of_surface(layout_surface);
+
     if (shell->bkgnd_surface_id == (int32_t)surface_id) {
 
         if (!shell->bkgnd_view) {
@@ -1798,8 +1825,13 @@ surface_event_configure(struct wl_listener *listener, void *data)
         return;
     }
 
+    /* ivi-controller only care the surface configured event when
+     * it has changed the size. Doesn't handle the id-agent sets
+     * the id of surface.*/
+    if (!(ivisurf->prop->event_mask & IVI_NOTIFICATION_CONFIGURE))
+        return;
+
     if (ivisurf->type == IVI_WM_SURFACE_TYPE_DESKTOP) {
-        w_surface = lyt->surface_get_weston_surface(layout_surface);
         lyt->surface_set_destination_rectangle(layout_surface,
                                                ivisurf->prop->dest_x,
                                                ivisurf->prop->dest_y,
@@ -1811,6 +1843,13 @@ surface_event_configure(struct wl_listener *listener, void *data)
                                           w_surface->width,
                                           w_surface->height);
         lyt->commit_changes();
+    }
+    else {
+        /* Surface has attached an invaild buffer, then it attachs
+         * again with a vaild buffer. This case, allow to rebuild the view list.*/
+        if ((weston_surface_has_content(w_surface)) &&
+                !weston_surface_is_mapped(w_surface))
+            lyt->commit_current();
     }
 
     wl_list_for_each(noti, &ivisurf->notification_list, layout_link) {
@@ -1837,13 +1876,8 @@ check_layout_layers(struct ivishell *shell)
     uint32_t id_layer = 0;
     int32_t length = 0;
     int32_t i = 0;
-    int32_t ret = 0;
 
-    ret = lyt->get_layers(&length, &pArray);
-    if(ret != 0) {
-        weston_log("failed to get layers at check_layout_layers\n");
-        return -1;
-    }
+    lyt->get_layers(&length, &pArray);
 
     if (length == 0) {
         /* if length is 0, pArray doesn't need to free.*/
@@ -1873,13 +1907,8 @@ check_layout_surfaces(struct ivishell *shell)
     uint32_t id_surface = 0;
     int32_t length = 0;
     int32_t i = 0;
-    int32_t ret = 0;
 
-    ret = lyt->get_surfaces(&length, &pArray);
-    if(ret != 0) {
-        weston_log("failed to get surfaces at check_layout_surfaces\n");
-        return -1;
-    }
+    lyt->get_surfaces(&length, &pArray);
 
     if (length == 0) {
         /* if length is 0, pArray doesn't need to free.*/
@@ -2121,7 +2150,7 @@ load_input_module(struct ivishell *shell)
         return 0;
     }
 
-    input_module_init = wet_load_module_entrypoint(input_module, "input_controller_module_init");
+    input_module_init = weston_load_module(input_module, "input_controller_module_init", MODULEDIR);
     if (!input_module_init)
         return -1;
 
@@ -2195,7 +2224,7 @@ static int load_id_agent_module(struct ivishell *shell)
         return 0;
     }
 
-    id_agent_module_init = wet_load_module_entrypoint(id_agent_module, "id_agent_module_init");
+    id_agent_module_init = weston_load_module(id_agent_module, "id_agent_module_init", MODULEDIR);
     if (!id_agent_module_init)
         return -1;
 
@@ -2253,12 +2282,6 @@ wet_module_init(struct weston_compositor *compositor,
         free(shell);
         return -1;
     }
-    /* add compositor destroy signal after loading input
-     * modules, to ensure input module is the first one to
-     * de-initialize
-     */
-    shell->destroy_listener.notify = ivi_shell_destroy;
-    wl_signal_add(&compositor->destroy_signal, &shell->destroy_listener);
 
     if (shell->bkgnd_surface_id && shell->ivi_client_name) {
         loop = wl_display_get_event_loop(compositor->wl_display);
@@ -2268,6 +2291,13 @@ wet_module_init(struct weston_compositor *compositor,
     if (load_id_agent_module(shell) < 0) {
         weston_log("ivi-controller: id-agent module not loaded\n");
     }
+
+    /* add ivi-shell destroy signal after loading input
+     * modules and id-agent to ensure ivi-controller module is
+     * the last one to de-initialize
+     */
+    shell->interface->shell_add_destroy_listener_once(
+            &shell->destroy_listener, ivi_shell_destroy);
 
     return 0;
 }
