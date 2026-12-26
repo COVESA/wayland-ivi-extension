@@ -379,6 +379,8 @@ wm_listener_layer_surface_added(void *data, struct ivi_wm *controller,
         return;
 
     uint32_t *add_id = wl_array_add(&ctx_layer->render_order, sizeof(*add_id));
+    if (add_id == NULL)
+        return;
     *add_id = surface_id;
 }
 
@@ -697,6 +699,8 @@ wm_screen_listener_layer_added(void *data, struct ivi_wm_screen *controller,
     (void) controller;
 
     uint32_t *add_id = wl_array_add(&ctx_screen->render_order, sizeof(*add_id));
+    if (add_id == NULL)
+        return;
     *add_id = layer_id;
 }
 

@@ -2013,6 +2013,8 @@ get_config(struct weston_compositor *compositor, struct ivishell *shell)
 		{
 			screen_info->screen_name = screen_name;
 			screen_info->screen_id = screen_id;
+		} else {
+			free(screen_name);
 		}
 	}
 }
