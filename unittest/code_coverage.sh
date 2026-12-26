@@ -62,7 +62,7 @@ build_tests(){
 
     run_command "mkdir $BUILD_DIR"
     run_command "cd $BUILD_DIR"
-    run_command "cmake -DBUILD_ILM_UNIT_TESTS=ON -DBUILD_CODE_COVERAGE=ON -DCMAKE_INSTALL_PREFIX=$WLD -DLIB_SUFFIX=//x86_64-linux-gnu ../../"
+    run_command "cmake -DBUILD_UNIT_TESTS=ON -DBUILD_CODE_COVERAGE=ON -DCMAKE_INSTALL_PREFIX=$WLD -DLIB_SUFFIX=//x86_64-linux-gnu ../../"
     run_command "make"
 
     print_done "Finish build tests!"
