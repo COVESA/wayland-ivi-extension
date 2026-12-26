@@ -735,9 +735,11 @@ weston_dlt_thread_function(void *data)
         /* read from read end of pipe till newline char*/
         do {
             i++;
+            if (i >= MAXSTRLEN - 1) break;
             if(read(wlcontext->pipefd[0], &str[i], 1) < 0)
                 printf("read failed : %s", strerror(errno));
         } while (str[i] != '\n');
+        str[i] = '\0';
 
         if (strcmp(str,"")!=0)
         {
