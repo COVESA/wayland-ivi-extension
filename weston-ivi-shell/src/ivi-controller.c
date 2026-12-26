@@ -30,6 +30,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
@@ -510,7 +511,7 @@ controller_surface_screenshot(struct wl_client *client,
 
     /* get current timestamp */
     ivi_weston_compositor_read_presentation_clock(compositor, &stamp);
-    stamp_ms = stamp.tv_sec * 1000 + stamp.tv_nsec / 1000000;
+    stamp_ms = (uint32_t)((uint64_t)stamp.tv_sec * 1000 + stamp.tv_nsec / 1000000);
     ivi_screenshot_send_done(screenshot, stamp_ms);
 
 err:
@@ -530,10 +531,14 @@ send_surface_stats(struct ivicontroller *ctrl,
     uid_t uid;
     gid_t gid;
 
-    ivisurf = get_surface(&ctrl->shell->list_surface, layout_surface);
-
     /* Get pid that creates surface */
     surface = lyt->surface_get_weston_surface(layout_surface);
+    if (!surface || !surface->resource)
+        return;
+
+    ivisurf = get_surface(&ctrl->shell->list_surface, layout_surface);
+    if (!ivisurf)
+        return;
 
     target_client = wl_resource_get_client(surface->resource);
 
@@ -553,7 +558,7 @@ controller_surface_sync(struct wl_client *client,
     struct ivi_layout_surface *layout_surface;
     struct ivisurface *ivisurf;
     (void)client;
-    struct notification *noti;
+    struct notification *noti, *noti_tmp;
 
     layout_surface = lyt->get_surface_from_id(surface_id);
     if (!layout_surface) {
@@ -579,7 +584,7 @@ controller_surface_sync(struct wl_client *client,
         noti->resource = resource;
         break;
     case IVI_WM_SYNC_REMOVE:
-        wl_list_for_each(noti, &ivisurf->notification_list, layout_link)
+        wl_list_for_each_safe(noti, noti_tmp, &ivisurf->notification_list, layout_link)
         {
             if (noti->resource == resource) {
                 wl_list_remove(&noti->link);
@@ -994,7 +999,7 @@ controller_layer_sync(struct wl_client *client,
     struct ivi_layout_layer *layout_layer;
     struct ivilayer *ivilayer;
     (void)client;
-    struct notification *noti;
+    struct notification *noti, *noti_tmp;
 
     layout_layer = lyt->get_layer_from_id(layer_id);
     if (!layout_layer) {
@@ -1022,7 +1027,7 @@ controller_layer_sync(struct wl_client *client,
     case IVI_WM_SYNC_REMOVE:
         ivilayer = get_layer(&ctrl->shell->list_layer, layout_layer);
 
-        wl_list_for_each(noti, &ivilayer->notification_list, layout_link)
+        wl_list_for_each_safe(noti, noti_tmp, &ivilayer->notification_list, layout_link)
         {
             if (noti->resource == resource) {
                 wl_list_remove(&noti->link);
@@ -1580,6 +1585,14 @@ surface_committed(struct wl_listener *listener, void *data)
     ivisurf->frame_count++;
 }
 
+static bool
+is_bkgnd_surface(struct ivishell *shell, uint32_t id_surface)
+{
+    return shell->bkgnd_surface_id >= 0 &&
+           id_surface != IVI_INVALID_ID &&
+           shell->bkgnd_surface_id == (int32_t)id_surface;
+}
+
 static struct ivisurface*
 create_surface(struct ivishell *shell,
                struct ivi_layout_surface *layout_surface,
@@ -1605,7 +1618,7 @@ create_surface(struct ivishell *shell,
     surface = lyt->surface_get_weston_surface(layout_surface);
     wl_signal_add(&surface->commit_signal, &ivisurf->committed);
 
-    if (shell->bkgnd_surface_id != (int32_t)id_surface) {
+    if (!is_bkgnd_surface(shell, id_surface)) {
         wl_list_insert(&shell->list_surface, &ivisurf->link);
 
         wl_list_for_each(controller, &shell->list_controller, link) {
@@ -1719,7 +1732,7 @@ surface_event_create(struct wl_listener *listener, void *data)
         return;
     }
 
-    if (shell->bkgnd_surface_id != (int32_t)id_surface)
+    if (!is_bkgnd_surface(shell, id_surface))
         wl_signal_emit(&shell->ivisurface_created_signal, ivisurf);
 }
 
@@ -1747,7 +1760,8 @@ remove_bkgnd_surface(struct ivishell *shell, struct ivisurface *ivisurf)
         shell->bkgnd_view = NULL;
     }
 
-    remove_common_surface(ivisurf);
+    if (ivisurf)
+        remove_common_surface(ivisurf);
     shell->bkgnd_surface = NULL;
 }
 
@@ -1782,7 +1796,7 @@ surface_event_remove(struct wl_listener *listener, void *data)
     id_surface = shell->interface->get_id_of_surface(layout_surface);
 
     if (ivisurf == NULL) {
-        if (shell->bkgnd_surface_id == (int32_t)id_surface)
+        if (is_bkgnd_surface(shell, id_surface))
             remove_bkgnd_surface(shell, shell->bkgnd_surface);
         else
             weston_log("id_surface is not created yet\n");
@@ -1807,9 +1821,9 @@ surface_event_configure(struct wl_listener *listener, void *data)
     w_surface = lyt->surface_get_weston_surface(layout_surface);
     surface_id = lyt->get_id_of_surface(layout_surface);
 
-    if (shell->bkgnd_surface_id == (int32_t)surface_id) {
+    if (is_bkgnd_surface(shell, surface_id)) {
 
-        if (!shell->bkgnd_view) {
+        if (!shell->bkgnd_view && shell->bkgnd_layer.view_list.link.next) {
             wl_list_init(&shell->bkgnd_transform.link);
             shell->bkgnd_view = weston_view_create(w_surface);
             weston_layer_entry_insert(&shell->bkgnd_layer.view_list,
@@ -2038,6 +2052,8 @@ get_config(struct weston_compositor *compositor, struct ivishell *shell)
 		{
 			screen_info->screen_name = screen_name;
 			screen_info->screen_id = screen_id;
+		} else {
+			free(screen_name);
 		}
 	}
 }

@@ -595,7 +595,8 @@ create_file(int size)
     fd = mkstemp(name);
     if (fd >= 0) {
         flags = fcntl(fd, F_GETFD);
-        fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+        if (flags != -1)
+            fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
         unlink(name);
     }
 
@@ -735,9 +736,11 @@ weston_dlt_thread_function(void *data)
         /* read from read end of pipe till newline char*/
         do {
             i++;
+            if (i >= MAXSTRLEN - 1) break;
             if(read(wlcontext->pipefd[0], &str[i], 1) < 0)
                 printf("read failed : %s", strerror(errno));
         } while (str[i] != '\n');
+        str[i] = '\0';
 
         if (strcmp(str,"")!=0)
         {
