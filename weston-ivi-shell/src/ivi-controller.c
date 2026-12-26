@@ -30,6 +30,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
@@ -510,7 +511,7 @@ controller_surface_screenshot(struct wl_client *client,
 
     /* get current timestamp */
     ivi_weston_compositor_read_presentation_clock(compositor, &stamp);
-    stamp_ms = stamp.tv_sec * 1000 + stamp.tv_nsec / 1000000;
+    stamp_ms = (uint32_t)((uint64_t)stamp.tv_sec * 1000 + stamp.tv_nsec / 1000000);
     ivi_screenshot_send_done(screenshot, stamp_ms);
 
 err:
