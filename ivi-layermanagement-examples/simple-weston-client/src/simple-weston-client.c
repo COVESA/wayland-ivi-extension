@@ -595,7 +595,8 @@ create_file(int size)
     fd = mkstemp(name);
     if (fd >= 0) {
         flags = fcntl(fd, F_GETFD);
-        fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+        if (flags != -1)
+            fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
         unlink(name);
     }
 
