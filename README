@@ -72,3 +72,6 @@ How to test unit testing
 2. After build successfully, just run the testsuite right away.
    Syntax: <your installation path>/bin/unittest*
    Example: $HOME/install/bin/unittest-ivi-controller
+3. (Optional) To display code coverage results, run shell script in unittest folder
+   Syntax: code_coverage.sh
+   Example: $HOME/covesa/wayland-ivi-extension/unittest/code_coverage.sh
