@@ -71,8 +71,10 @@ struct input_context {
 
     struct wl_listener surface_created;
     struct wl_listener surface_destroyed;
-    struct wl_listener compositor_destroy_listener;
+    struct wl_listener shell_destroy_listener;
     struct wl_listener seat_create_listener;
+
+    char *seat_default_name;
 };
 
 enum kbd_events {
@@ -536,15 +538,10 @@ input_ctrl_ptr_set_west_focus(struct seat_ctx *ctx_seat,
     struct ivisurface *surf_ctx;
     struct input_context *ctx = ctx_seat->input_ctx;
     struct seat_focus *st_focus;
-    wl_fixed_t sx, sy;
 
     if (NULL == view) {
         view = weston_compositor_pick_view(pointer->seat->compositor,
-                       pointer->x, pointer->y,
-                       &sx, &sy);
-    } else {
-        weston_view_from_global_fixed(view, pointer->x,
-                        pointer->y, &sx, &sy);
+                pointer->pos);
     }
 
     if (pointer->focus != view) {
@@ -567,13 +564,13 @@ input_ctrl_ptr_set_west_focus(struct seat_ctx *ctx_seat,
                         ctx_seat, ILM_INPUT_DEVICE_POINTER, ILM_TRUE);
 
                 if (st_focus != NULL) {
-                    weston_pointer_set_focus(pointer, view, sx, sy);
+                    weston_pointer_set_focus(pointer, view);
                 } else {
                     if (NULL != pointer->focus)
                         weston_pointer_clear_focus(pointer);
                 }
             } else {
-                weston_pointer_set_focus(pointer, view, sx, sy);
+                weston_pointer_set_focus(pointer, view);
             }
         } else {
             if (NULL != pointer->focus)
@@ -726,7 +723,7 @@ static struct weston_pointer_grab_interface pointer_grab_interface = {
 static void
 input_ctrl_touch_set_west_focus(struct seat_ctx *ctx_seat,
         struct weston_touch *touch, const struct timespec *time,
-        int touch_id, wl_fixed_t x, wl_fixed_t y)
+        int touch_id, struct weston_coord_global pos)
 {
     /*Weston would have set the focus here*/
     struct ivisurface *surf_ctx;
@@ -747,14 +744,14 @@ input_ctrl_touch_set_west_focus(struct seat_ctx *ctx_seat,
         }
 
         if (st_focus != NULL) {
-            weston_touch_send_down(touch, time, touch_id, x, y);
+            weston_touch_send_down(touch, time, touch_id, pos);
 
         } else {
             weston_touch_set_focus(touch, NULL);
         }
     } else {
         /*Support non ivi-surfaces like input panel*/
-        weston_touch_send_down(touch, time, touch_id, x, y);
+        weston_touch_send_down(touch, time, touch_id, pos);
     }
 }
 
@@ -814,13 +811,14 @@ touch_grab_down(struct weston_touch_grab *grab, const struct timespec *time,
                 int touch_id, wl_fixed_t x, wl_fixed_t y)
 {
     struct seat_ctx *seat = wl_container_of(grab, seat, touch_grab);
+    struct weston_coord_global pos;
 
     /* if touch device has no focused view, there is nothing to do*/
     if (grab->touch->focus == NULL)
         return;
 
-    input_ctrl_touch_set_west_focus(seat, grab->touch, time, touch_id,
-                                    x, y);
+    pos.c = weston_coord_from_fixed(x, y);
+    input_ctrl_touch_set_west_focus(seat, grab->touch, time, touch_id, pos);
 }
 
 static void
@@ -848,7 +846,10 @@ static void
 touch_grab_motion(struct weston_touch_grab *grab, const struct timespec *time, int touch_id,
                   wl_fixed_t x, wl_fixed_t y)
 {
-    weston_touch_send_motion(grab->touch, time, touch_id, x, y);
+    struct weston_coord_global pos;
+
+    pos.c = weston_coord_from_fixed(x, y);
+    weston_touch_send_motion(grab->touch, time, touch_id, pos);
 }
 
 static void
@@ -969,6 +970,7 @@ handle_seat_create(struct wl_listener *listener, void *data)
     struct ivisurface *surf;
     const struct ivi_layout_interface *interface =
         input_ctx->ivishell->interface;
+    int32_t is_default_seat = ILM_FALSE;
     struct seat_ctx *ctx = calloc(1, sizeof *ctx);
     if (ctx == NULL) {
         weston_log("%s: Failed to allocate memory\n", __FUNCTION__);
@@ -989,20 +991,22 @@ handle_seat_create(struct wl_listener *listener, void *data)
     ctx->updated_caps_listener.notify = &handle_seat_updated_caps;
     wl_signal_add(&seat->updated_caps_signal, &ctx->updated_caps_listener);
 
+    is_default_seat = (strcmp(input_ctx->seat_default_name, seat->seat_name))
+                        ? ILM_FALSE : ILM_TRUE;
     wl_resource_for_each(resource, &input_ctx->resource_list) {
         ivi_input_send_seat_created(resource,
                                     seat->seat_name,
-                                    get_seat_capabilities(seat));
+                                    get_seat_capabilities(seat), is_default_seat);
     }
 
     /* If default seat is created, we have to add it to the accepted_seat_list
      * of all surfaces. Also we have to send an acceptance event to all clients */
-    if (!strcmp(ctx->west_seat->seat_name, "default")) {
+    if (!strcmp(ctx->west_seat->seat_name, input_ctx->seat_default_name)) {
         wl_list_for_each(surf, &input_ctx->ivishell->list_surface, link) {
             add_accepted_seat(surf, ctx);
             send_input_acceptance(input_ctx,
                                  interface->get_id_of_surface(surf->layout_surface),
-                                 "default", ILM_TRUE);
+                                 input_ctx->seat_default_name, ILM_TRUE);
         }
     }
 }
@@ -1049,12 +1053,12 @@ handle_surface_create(struct wl_listener *listener, void *data)
 
     wl_list_init(&ivisurface->accepted_seat_list);
 
-    seat_ctx = input_ctrl_get_seat_ctx(input_ctx, "default");
+    seat_ctx = input_ctrl_get_seat_ctx(input_ctx, input_ctx->seat_default_name);
     if (seat_ctx) {
         add_accepted_seat(ivisurface, seat_ctx);
         send_input_acceptance(input_ctx,
                               interface->get_id_of_surface(ivisurface->layout_surface),
-                              "default", ILM_TRUE);
+                              input_ctx->seat_default_name, ILM_TRUE);
     }
 }
 
@@ -1209,6 +1213,7 @@ bind_ivi_input(struct wl_client *client, void *data,
         ctx->ivishell->interface;
     struct seat_focus *st_focus;
     uint32_t ivi_surf_id;
+    int32_t is_default_seat = ILM_FALSE;
 
     resource = wl_resource_create(client, &ivi_input_interface, 1, id);
     wl_resource_set_implementation(resource, &input_implementation,
@@ -1218,8 +1223,10 @@ bind_ivi_input(struct wl_client *client, void *data,
 
     /* Send seat events for all known seats to the client */
     wl_list_for_each(seat, &ctx->ivishell->compositor->seat_list, link) {
+        is_default_seat = (strcmp(ctx->seat_default_name, seat->seat_name))
+                            ? ILM_FALSE : ILM_TRUE;
         ivi_input_send_seat_created(resource, seat->seat_name,
-                                    get_seat_capabilities(seat));
+                                    get_seat_capabilities(seat), is_default_seat);
     }
     /* Send focus and acceptance events for all known surfaces to the client */
     wl_list_for_each(ivisurface, &ctx->ivishell->list_surface, link) {
@@ -1244,6 +1251,21 @@ destroy_input_context(struct input_context *ctx)
     struct wl_resource *resource, *tmp_resource;
 
     wl_list_for_each_safe(seat, tmp, &ctx->seat_list, seat_node) {
+        /* The ivi-input-controller destroys a seat proactively, need to
+         * end grab of all devices. Avoid the weston call them later*/
+        if (seat->keyboard_grab.keyboard) {
+            keyboard_grab_cancel(&seat->keyboard_grab);
+            weston_keyboard_end_grab(seat->keyboard_grab.keyboard);
+        }
+        if (seat->pointer_grab.pointer) {
+            pointer_grab_cancel(&seat->pointer_grab);
+            weston_pointer_end_grab(seat->pointer_grab.pointer);
+        }
+        if (seat->touch_grab.touch) {
+            touch_grab_cancel(&seat->touch_grab);
+            weston_touch_end_grab(seat->touch_grab.touch);
+        }
+
         destroy_seat(seat);
     }
 
@@ -1255,13 +1277,17 @@ destroy_input_context(struct input_context *ctx)
     wl_list_remove(&ctx->seat_create_listener.link);
     wl_list_remove(&ctx->surface_created.link);
     wl_list_remove(&ctx->surface_destroyed.link);
-    wl_list_remove(&ctx->compositor_destroy_listener.link);
+    wl_list_remove(&ctx->shell_destroy_listener.link);
 
     wl_resource_for_each_safe(resource, tmp_resource, &ctx->resource_list) {
         /*We have set destroy function for this resource.
          * The below api will call unbind_resource_controller and
          * free up the controller structure*/
         wl_resource_destroy(resource);
+    }
+
+    if (ctx->seat_default_name) {
+        free(ctx->seat_default_name);
     }
     free(ctx);
 }
@@ -1298,12 +1324,42 @@ input_controller_destroy(struct wl_listener *listener, void *data)
     (void)data;
     if (NULL != listener) {
         struct input_context *ctx = wl_container_of(listener,
-                ctx, compositor_destroy_listener);
+                ctx, shell_destroy_listener);
 
         input_controller_deinit(ctx);
     }
 }
 
+static int
+get_config( struct input_context *ctx)
+{
+    int ret = 0;
+    struct weston_config *config = NULL;
+    struct weston_config_section *section = NULL;
+    ctx->seat_default_name = NULL;
+
+    config = wet_get_config(ctx->ivishell->compositor);
+    if (!config)
+        goto exit;
+
+    section = weston_config_get_section(config, "ivi-shell", NULL, NULL);
+    if (!section)
+        goto exit;
+
+    weston_config_section_get_string(section,
+                       "default-seat",
+                       &ctx->seat_default_name, "default");
+exit:
+    if (!ctx->seat_default_name) {
+        ctx->seat_default_name = strdup("default");
+        if (!ctx->seat_default_name) {
+            weston_log("%s: Failed to allocate memory for seat default name\n", __FUNCTION__);
+            ret = -1;
+        }
+    }
+
+    return ret;
+}
 
 static struct input_context *
 create_input_context(struct ivishell *shell)
@@ -1321,14 +1377,20 @@ create_input_context(struct ivishell *shell)
     wl_list_init(&ctx->resource_list);
     wl_list_init(&ctx->seat_list);
 
+    /* get the default seat*/
+    if (get_config(ctx) != 0) {
+        free(ctx);
+        return NULL;
+    }
+
     /* Add signal handlers for ivi surfaces. */
     ctx->surface_created.notify = handle_surface_create;
     ctx->surface_destroyed.notify = handle_surface_destroy;
-    ctx->compositor_destroy_listener.notify = input_controller_destroy;
 
     wl_signal_add(&ctx->ivishell->ivisurface_created_signal, &ctx->surface_created);
     wl_signal_add(&ctx->ivishell->ivisurface_removed_signal, &ctx->surface_destroyed);
-    wl_signal_add(&ctx->ivishell->compositor->destroy_signal, &ctx->compositor_destroy_listener);
+    ctx->ivishell->interface->shell_add_destroy_listener_once(
+            &ctx->shell_destroy_listener, input_controller_destroy);
 
     ctx->seat_create_listener.notify = &handle_seat_create;
     wl_signal_add(&ctx->ivishell->compositor->seat_created_signal, &ctx->seat_create_listener);
@@ -1340,7 +1402,6 @@ create_input_context(struct ivishell *shell)
 
     return ctx;
 }
-
 
 static int
 input_controller_init(struct ivishell *shell)
@@ -1361,7 +1422,7 @@ input_controller_init(struct ivishell *shell)
                 successful_init_stage++;
             break;
         case 1:
-            if (wl_global_create(shell->compositor->wl_display, &ivi_input_interface, 1,
+            if (wl_global_create(shell->compositor->wl_display, &ivi_input_interface, 2,
                                  ctx, bind_ivi_input) != NULL) {
                 successful_init_stage++;
             }

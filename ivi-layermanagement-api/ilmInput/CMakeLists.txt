@@ -18,7 +18,7 @@
 #
 ############################################################################
 
-cmake_minimum_required (VERSION 2.6)
+cmake_minimum_required (VERSION 2.6...3.22)
 
 project(ilmInput)
 
@@ -65,7 +65,6 @@ add_library(${PROJECT_NAME} SHARED
 
 add_dependencies(${PROJECT_NAME}
     ilmControl
-    ${WAYLAND_CLIENT_LIBRARIES}
 )
 
 set(LIBS
@@ -81,7 +80,7 @@ target_link_libraries(${PROJECT_NAME} ${LIBS})
 
 install (
     TARGETS             ${PROJECT_NAME}
-    LIBRARY DESTINATION lib${LIB_SUFFIX}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
 
 install (

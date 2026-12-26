@@ -17,7 +17,7 @@
 #
 ############################################################################
 
-cmake_minimum_required (VERSION 2.6)
+cmake_minimum_required (VERSION 2.6...3.22)
 
 project(ilmClient)
 
@@ -68,17 +68,13 @@ set(LIBS
     ${WAYLAND_CLIENT_LIBRARIES}
 )
 
-add_dependencies(${PROJECT_NAME}
-    ${LIBS}
-)
-
 target_link_libraries(${PROJECT_NAME}
     ${LIBS}
 )
 
 install (
     TARGETS             ${PROJECT_NAME}
-    LIBRARY DESTINATION lib${LIB_SUFFIX}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
 
 install (

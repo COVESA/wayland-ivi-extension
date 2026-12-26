@@ -37,12 +37,14 @@
 #include <sys/mman.h>
 
 #include <weston.h>
+#include <libweston/desktop.h>
 #include "ivi-wm-server-protocol.h"
 #include "ivi-controller.h"
 
 #include "wayland-util.h"
 
 #define IVI_CLIENT_SURFACE_ID_ENV_NAME "IVI_CLIENT_SURFACE_ID"
+#define IVI_CLIENT_BKGND_COLOR_ENV_NAME "IVI_CLIENT_BKGND_COLOR"
 #define IVI_CLIENT_DEBUG_SCOPES_ENV_NAME "IVI_CLIENT_DEBUG_STREAM_NAMES"
 #define IVI_CLIENT_ENABLE_CURSOR_ENV_NAME "IVI_CLIENT_ENABLE_CURSOR"
 
@@ -83,9 +85,7 @@ struct ivicontroller {
     struct wl_list surface_notifications;
 };
 
-struct screenshot_frame_listener {
-    struct wl_listener frame_listener;
-    struct wl_listener output_destroyed;
+struct ivi_screenshooter {
     struct wl_resource *screenshot;
     struct weston_output *output;
 };
@@ -98,12 +98,12 @@ struct screen_id_info {
 static void
 clear_notification_list(struct wl_list* notification_list)
 {
-    struct notification *not, *next;
+    struct notification *noti, *next;
 
-    wl_list_for_each_safe(not, next, notification_list, link) {
-         wl_list_remove(&not->layout_link);
-         wl_list_remove(&not->link);
-         free(not);
+    wl_list_for_each_safe(noti, next, notification_list, link) {
+         wl_list_remove(&noti->layout_link);
+         wl_list_remove(&noti->link);
+         free(noti);
     }
 }
 
@@ -214,15 +214,15 @@ send_surface_prop(struct wl_listener *listener, void *data)
     enum ivi_layout_notification_mask mask;
     struct ivicontroller *ctrl;
     const struct ivi_layout_interface *lyt = ivisurf->shell->interface;
-    struct notification *not;
+    struct notification *noti;
     uint32_t surface_id;
 
     mask = ivisurf->prop->event_mask;
 
     surface_id = lyt->get_id_of_surface(ivisurf->layout_surface);
 
-    wl_list_for_each(not, &ivisurf->notification_list, layout_link) {
-        ctrl = wl_resource_get_user_data(not->resource);
+    wl_list_for_each(noti, &ivisurf->notification_list, layout_link) {
+        ctrl = wl_resource_get_user_data(noti->resource);
         send_surface_event(ctrl, ivisurf->layout_surface, surface_id, ivisurf->prop, mask);
     }
 }
@@ -261,15 +261,15 @@ send_layer_prop(struct wl_listener *listener, void *data)
     enum ivi_layout_notification_mask mask;
     struct ivicontroller *ctrl;
     const struct ivi_layout_interface *lyt = ivilayer->shell->interface;
-    struct notification *not;
+    struct notification *noti;
     uint32_t layer_id;
 
     mask = ivilayer->prop->event_mask;
 
     layer_id = lyt->get_id_of_layer(ivilayer->layout_layer);
 
-    wl_list_for_each(not, &ivilayer->notification_list, layout_link) {
-        ctrl = wl_resource_get_user_data(not->resource);
+    wl_list_for_each(noti, &ivilayer->notification_list, layout_link) {
+        ctrl = wl_resource_get_user_data(noti->resource);
         send_layer_event(ctrl, ivilayer->layout_layer, layer_id, ivilayer->prop, mask);
     }
 }
@@ -400,43 +400,6 @@ controller_set_surface_visibility(struct wl_client *client,
     lyt->surface_set_visibility(layout_surface, visibility);
 }
 
-static int
-create_screenshot_file(off_t size) {
-    const char template[] = "/ivi-shell-screenshot-XXXXXX";
-    const char *runtimedir;
-    char *tmpname;
-    int fd;
-
-    runtimedir = getenv("XDG_RUNTIME_DIR");
-    if (runtimedir == NULL)
-        return -1;
-
-    tmpname = malloc(strlen(runtimedir) + sizeof(template));
-    if (tmpname == NULL)
-        return -1;
-
-    fd = mkstemp(strcat(strcpy(tmpname, runtimedir), template));
-
-    if (fd < 0) {
-    	free(tmpname);
-        return -1;
-    }
-
-    unlink(tmpname);
-    free(tmpname);
-
-#ifdef HAVE_POSIX_FALLOCATE
-    if (posix_fallocate(fd, 0, size)) {
-#else
-    if (ftruncate(fd, size) < 0) {
-#endif
-        close(fd);
-        return -1;
-    }
-
-    return fd;
-}
-
 /** Read the current time from the Presentation clock
  *
  * \param compositor
@@ -476,30 +439,25 @@ ivi_weston_compositor_read_presentation_clock(
 static void
 controller_surface_screenshot(struct wl_client *client,
                               struct wl_resource *resource,
+                              struct wl_resource *buffer_resource,
                               uint32_t screenshot_id,
                               uint32_t surface_id)
 {
     int32_t result = IVI_FAILED;
     struct ivicontroller *ctrl = wl_resource_get_user_data(resource);
     struct weston_surface *weston_surface = NULL;
-    int32_t width = 0;
-    int32_t height = 0;
-    int32_t stride = 0;
-    int32_t size = 0;
+    int32_t width = 0, height = 0, stride = 0, size = 0;
     const struct ivi_layout_interface *lyt = ctrl->shell->interface;
     struct ivi_layout_surface *layout_surface;
-    char *buffer = NULL;
     struct weston_compositor *compositor = ctrl->shell->compositor;
-    // assuming ABGR32 is always written by surface_dump
-    uint32_t format = WL_SHM_FORMAT_ABGR8888;
     struct wl_resource *screenshot;
     struct timespec stamp;
     uint32_t stamp_ms;
-    int fd;
+    void *shm_buff_data = NULL;
+    struct weston_buffer *weston_buffer = NULL;
 
-    screenshot =
-        wl_resource_create(client, &ivi_screenshot_interface, 1, screenshot_id);
-
+    screenshot = wl_resource_create(client,
+            &ivi_screenshot_interface, 2, screenshot_id);
     if (screenshot == NULL) {
         wl_client_post_no_memory(client);
         return;
@@ -507,69 +465,57 @@ controller_surface_screenshot(struct wl_client *client,
 
     layout_surface = lyt->get_surface_from_id(surface_id);
     if (!layout_surface) {
-        ivi_screenshot_send_error(
-            screenshot, IVI_SCREENSHOT_ERROR_NO_SURFACE,
-            "surface_screenshot: the surface with given id does not exist");
+        ivi_screenshot_send_error(screenshot, IVI_SCREENSHOT_ERROR_NO_SURFACE, 
+                "surface_screenshot: the surface with given id does not exist");
         goto err;
     }
 
-    result = lyt->surface_get_size(layout_surface, &width,
-                                   &height, &stride);
-    if ((result != IVI_SUCCEEDED) || !width || !height || !stride) {
-        ivi_screenshot_send_error(
-            screenshot, IVI_SCREENSHOT_ERROR_NO_CONTENT,
-            "surface_screenshot: surface does not have content");
+    lyt->surface_get_size(layout_surface, &width, &height, &stride);
+    if (!width || !height || !stride) {
+        ivi_screenshot_send_error(screenshot, IVI_SCREENSHOT_ERROR_NO_CONTENT, 
+                "surface_screenshot: surface does not have content");
         goto err;
     }
 
+    /* get the weston buffer from buffer resource, then verify */
+    weston_buffer = weston_buffer_from_resource(compositor, buffer_resource);
+    if ( (weston_buffer == NULL) ||
+            (weston_buffer->type != WESTON_BUFFER_SHM) ||
+            /* assuming ABGR32 is always written by surface_dump.
+             * ABGR32 may not support by rederer to create a shm buffer.
+             * So, just check the bytes per pixel must be 4 here.
+             */
+            ((wl_shm_buffer_get_stride(weston_buffer->shm_buffer) /
+                (wl_shm_buffer_get_width(weston_buffer->shm_buffer))) != 4) ||
+            (wl_shm_buffer_get_width(weston_buffer->shm_buffer) < width) ||
+            (wl_shm_buffer_get_height(weston_buffer->shm_buffer) < height)) {
+        ivi_screenshot_send_error(screenshot, IVI_SCREENSHOT_ERROR_BAD_BUFFER,
+                "bad buffer input");
+        goto err;
+    }
+    shm_buff_data = wl_shm_buffer_get_data(weston_buffer->shm_buffer);
+
+    /* surface dump the data to shm buffer */
     size = stride * height;
-
-    fd = create_screenshot_file(size);
-    if (fd < 0) {
-        weston_log(
-            "surface_screenshot: failed to create file of %d bytes: %m\n",
-            size);
-        ivi_screenshot_send_error(
-            screenshot, IVI_SCREENSHOT_ERROR_IO_ERROR,
-            "failed to create screenshot file");
-        goto err;
-    }
-
-    buffer = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (buffer == MAP_FAILED) {
-        weston_log("surface_screenshot: failed to mmap %d bytes: %m\n", size);
-        ivi_screenshot_send_error(screenshot, IVI_SCREENSHOT_ERROR_IO_ERROR,
-                                  "failed to create screenshot");
-        goto err_mmap;
-    }
-
     weston_surface = lyt->surface_get_weston_surface(layout_surface);
 
-    result = lyt->surface_dump(weston_surface, buffer, size, 0, 0,
-                               width, height);
+    result = lyt->surface_dump(weston_surface, shm_buff_data, size, 0, 0,
+            width, height);
 
     if (result != IVI_SUCCEEDED) {
-        ivi_screenshot_send_error(
-            resource, IVI_SCREENSHOT_ERROR_NOT_SUPPORTED,
-            "surface_screenshot: surface dumping is not supported by renderer");
-        goto err_readpix;
+        ivi_screenshot_send_error(screenshot, IVI_SCREENSHOT_ERROR_NOT_SUPPORTED,
+                "surface_screenshot: surface dumping is not supported by renderer");
+        goto err;
     }
 
-    // get current timestamp
+    /* get current timestamp */
     ivi_weston_compositor_read_presentation_clock(compositor, &stamp);
     stamp_ms = stamp.tv_sec * 1000 + stamp.tv_nsec / 1000000;
+    ivi_screenshot_send_done(screenshot, stamp_ms);
 
-    ivi_screenshot_send_done(screenshot, fd, width, height, stride, format,
-                             stamp_ms);
-
-err_readpix:
-    munmap(buffer, size);
-err_mmap:
-    close(fd);
 err:
     wl_resource_destroy(screenshot);
 }
-
 
 static void
 send_surface_stats(struct ivicontroller *ctrl,
@@ -607,7 +553,7 @@ controller_surface_sync(struct wl_client *client,
     struct ivi_layout_surface *layout_surface;
     struct ivisurface *ivisurf;
     (void)client;
-    struct notification *not;
+    struct notification *noti;
 
     layout_surface = lyt->get_surface_from_id(surface_id);
     if (!layout_surface) {
@@ -622,23 +568,23 @@ controller_surface_sync(struct wl_client *client,
     switch (sync_state) {
     case IVI_WM_SYNC_ADD:
         /*Check if a notification for the surface is already initialized*/
-        not= calloc(1, sizeof *not);
-        if (not == NULL) {
+        noti= calloc(1, sizeof *noti);
+        if (noti == NULL) {
             wl_resource_post_no_memory(resource);
             return;
         }
 
-        wl_list_insert(&ctrl->surface_notifications, &not->link);
-        wl_list_insert(&ivisurf->notification_list, &not->layout_link);
-        not->resource = resource;
+        wl_list_insert(&ctrl->surface_notifications, &noti->link);
+        wl_list_insert(&ivisurf->notification_list, &noti->layout_link);
+        noti->resource = resource;
         break;
     case IVI_WM_SYNC_REMOVE:
-        wl_list_for_each(not, &ivisurf->notification_list, layout_link)
+        wl_list_for_each(noti, &ivisurf->notification_list, layout_link)
         {
-            if (not->resource == resource) {
-                wl_list_remove(&not->link);
-                wl_list_remove(&not->layout_link);
-                free(not);
+            if (noti->resource == resource) {
+                wl_list_remove(&noti->link);
+                wl_list_remove(&noti->layout_link);
+                free(noti);
                 break;
             }
         }
@@ -928,6 +874,7 @@ set_bkgnd_surface_prop(struct ivishell *shell)
     compositor = shell->compositor;
 
     wl_list_remove(&shell->bkgnd_transform.link);
+    wl_list_init(&shell->bkgnd_transform.link);
     weston_matrix_init(&shell->bkgnd_transform.matrix);
 
     /*find the available screen's resolution*/
@@ -954,17 +901,24 @@ set_bkgnd_surface_prop(struct ivishell *shell)
     dest_rect.width = dest_width;
     dest_rect.height = dest_height;
 
-    calc_trans_matrix(&source_rect, &dest_rect,
-                      &shell->bkgnd_transform.matrix);
-    weston_matrix_translate(&shell->bkgnd_transform.matrix, x, y, 0.0f);
+    /* Only update transformation of view and repain the surface
+     * when size of destination bigger than 0. The destination is 0 when
+     * there isn't any outputs, don't need to repaint.
+     */
+    if (dest_rect.width != 0 && dest_rect.height != 0) {
+        calc_trans_matrix(&source_rect, &dest_rect,
+                    &shell->bkgnd_transform.matrix);
+        weston_matrix_translate(&shell->bkgnd_transform.matrix, x, y, 0.0f);
 
-    weston_log("set_bkgnd_surface_prop: x:%d y:%d s_width:%d s_height:%d d_width:%d d_height:%d\n",
-               x, y, src_width, src_height, dest_width, dest_height);
+        weston_log("set_bkgnd_surface_prop: x:%d y:%d s_width:%d s_height:%d d_width:%d d_height:%d\n",
+                x, y, src_width, src_height, dest_width, dest_height);
 
-    wl_list_insert(&view->geometry.transformation_list,
-                   &shell->bkgnd_transform.link);
-    weston_view_update_transform(view);
-    ivi_weston_surface_schedule_repaint(w_surface);
+        wl_list_insert(&view->geometry.transformation_list,
+                    &shell->bkgnd_transform.link);
+        weston_view_geometry_dirty(view);
+        weston_view_update_transform(view);
+        ivi_weston_surface_schedule_repaint(w_surface);
+    }
 }
 
 static void
@@ -1040,7 +994,7 @@ controller_layer_sync(struct wl_client *client,
     struct ivi_layout_layer *layout_layer;
     struct ivilayer *ivilayer;
     (void)client;
-    struct notification *not;
+    struct notification *noti;
 
     layout_layer = lyt->get_layer_from_id(layer_id);
     if (!layout_layer) {
@@ -1055,25 +1009,25 @@ controller_layer_sync(struct wl_client *client,
     switch (sync_state) {
     case IVI_WM_SYNC_ADD:
         /*Check if a notification for the surface is already initialized*/
-        not= calloc(1, sizeof *not);
-        if (not == NULL) {
+        noti= calloc(1, sizeof *noti);
+        if (noti == NULL) {
             wl_resource_post_no_memory(resource);
             return;
         }
 
-        wl_list_insert(&ctrl->layer_notifications, &not->link);
-        wl_list_insert(&ivilayer->notification_list, &not->layout_link);
-        not->resource = resource;
+        wl_list_insert(&ctrl->layer_notifications, &noti->link);
+        wl_list_insert(&ivilayer->notification_list, &noti->layout_link);
+        noti->resource = resource;
         break;
     case IVI_WM_SYNC_REMOVE:
         ivilayer = get_layer(&ctrl->shell->list_layer, layout_layer);
 
-        wl_list_for_each(not, &ivilayer->notification_list, layout_link)
+        wl_list_for_each(noti, &ivilayer->notification_list, layout_link)
         {
-            if (not->resource == resource) {
-                wl_list_remove(&not->link);
-                wl_list_remove(&not->layout_link);
-                free(not);
+            if (noti->resource == resource) {
+                wl_list_remove(&noti->link);
+                wl_list_remove(&noti->layout_link);
+                free(noti);
                 break;
             }
         }
@@ -1240,181 +1194,87 @@ controller_screen_remove_layer(struct wl_client *client,
 }
 
 static void
-flip_y(int32_t stride, int32_t height, uint32_t *data) {
-    int i, y, p, q;
-    // assuming stride aligned to 4 bytes
-    int pitch = stride / sizeof(*data);
-    for (y = 0; y < height / 2; ++y) {
-        p = y * pitch;
-        q = (height - y - 1) * pitch;
-        for (i = 0; i < pitch; ++i) {
-            uint32_t tmp = data[p + i];
-            data[p + i] = data[q + i];
-            data[q + i] = tmp;
-        }
+controller_screenshooter_done(void *data, enum weston_screenshooter_outcome outcome)
+{
+    struct ivi_screenshooter *screenshooter = data;
+
+    switch (outcome) {
+        case WESTON_SCREENSHOOTER_SUCCESS:
+            ivi_screenshot_send_done(screenshooter->screenshot,
+                    timespec_to_msec(&screenshooter->output->frame_time));
+            break;
+        case WESTON_SCREENSHOOTER_NO_MEMORY:
+            ivi_screenshot_send_error(screenshooter->screenshot,
+                IVI_SCREENSHOT_ERROR_NO_MEMORY, "internal allocate failed");
+            break;
+        case WESTON_SCREENSHOOTER_BAD_BUFFER:
+            ivi_screenshot_send_error(screenshooter->screenshot,
+                IVI_SCREENSHOT_ERROR_BAD_BUFFER, "bad buffer input");
+            break;
+        default:
+            break;
     }
 }
 
 static void
-controller_screenshot_notify(struct wl_listener *listener, void *data)
+controller_screenshoot_destroy(struct wl_resource *resource)
 {
-    struct screenshot_frame_listener *l =
-        wl_container_of(listener, l, frame_listener);
-
-    struct weston_output *output = l->output;
-    int32_t width = 0;
-    int32_t height = 0;
-    int32_t stride = 0;
-    uint32_t *readpixs = NULL;
-    uint32_t shm_format;
-    int fd;
-    size_t size;
-    pixman_format_code_t format = output->compositor->read_format;
-
-    --output->disable_planes;
-
-    // map to shm buffer format
-    switch (format) {
-    case PIXMAN_a8r8g8b8:
-        shm_format = WL_SHM_FORMAT_ARGB8888;
-        break;
-    case PIXMAN_x8r8g8b8:
-        shm_format = WL_SHM_FORMAT_XRGB8888;
-        break;
-    case PIXMAN_a8b8g8r8:
-        shm_format = WL_SHM_FORMAT_ABGR8888;
-        break;
-    case PIXMAN_x8b8g8r8:
-        shm_format = WL_SHM_FORMAT_XBGR8888;
-        break;
-    default:
-        ivi_screenshot_send_error(l->screenshot,
-                                  IVI_SCREENSHOT_ERROR_NOT_SUPPORTED,
-                                  "unsupported pixel format");
-        goto err_fd;
-    }
-
-    width = output->current_mode->width;
-    height = output->current_mode->height;
-    stride = width * (PIXMAN_FORMAT_BPP(format) / 8);
-    size = stride * height;
-
-    fd = create_screenshot_file(size);
-    if (fd < 0) {
-        weston_log("screenshot: failed to create file of %zu bytes: %m\n",
-                   size);
-        ivi_screenshot_send_error(l->screenshot, IVI_SCREENSHOT_ERROR_IO_ERROR,
-                                  "failed to create screenshot file");
-        goto err_fd;
-    }
-
-    readpixs = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (readpixs == MAP_FAILED) {
-        weston_log("screenshot: failed to mmap %zu bytes: %m\n", size);
-        ivi_screenshot_send_error(l->screenshot, IVI_SCREENSHOT_ERROR_IO_ERROR,
-                                  "failed to create screenshot");
-        goto err_mmap;
-    }
-
-    if (output->compositor->renderer->read_pixels(output, format, readpixs,
-                                                  0, 0, width, height) < 0) {
-        ivi_screenshot_send_error(
-            l->screenshot, IVI_SCREENSHOT_ERROR_NOT_SUPPORTED,
-            "screenshot of given output is not supported by renderer");
-        goto err_readpix;
-    }
-
-    if (output->compositor->capabilities & WESTON_CAP_CAPTURE_YFLIP)
-        flip_y(stride, height, readpixs);
-
-    ivi_screenshot_send_done(l->screenshot, fd, width, height, stride,
-                             shm_format, timespec_to_msec(&output->frame_time));
-
-err_readpix:
-    munmap(readpixs, size);
-err_mmap:
-    close(fd);
-err_fd:
-    wl_resource_destroy(l->screenshot);
-}
-
-static void
-screenshot_output_destroyed(struct wl_listener *listener, void *data)
-{
-    struct screenshot_frame_listener *l =
-        wl_container_of(listener, l, output_destroyed);
-
-    ivi_screenshot_send_error(l->screenshot, IVI_SCREENSHOT_ERROR_NO_OUTPUT,
-                              "the output has been destroyed");
-    wl_resource_destroy(l->screenshot);
-}
-
-static void
-screenshot_frame_listener_destroy(struct wl_resource *resource)
-{
-    struct screenshot_frame_listener *l = wl_resource_get_user_data(resource);
-
-    wl_list_remove(&l->frame_listener.link);
-    wl_list_remove(&l->output_destroyed.link);
-    free(l);
-}
-
-/**
- * \ingroup output
- */
-static void
-ivi_weston_output_damage(struct weston_output *output)
-{
-	struct weston_compositor *compositor = output->compositor;
-
-	pixman_region32_union(&compositor->primary_plane.damage,
-			      &compositor->primary_plane.damage,
-			      &output->region);
-	weston_output_schedule_repaint(output);
+    struct ivi_screenshooter *screenshooter = 
+            wl_resource_get_user_data(resource);
+    free(screenshooter);
 }
 
 static void
 controller_screen_screenshot(struct wl_client *client,
                              struct wl_resource *resource,
+                             struct wl_resource *buffer_resource,
                              uint32_t id)
 {
     struct iviscreen *iviscrn = wl_resource_get_user_data(resource);
-    struct screenshot_frame_listener *l;
-    (void)client;
+    struct ivi_screenshooter *screenshooter = NULL;
+    struct weston_buffer *buffer = NULL;
 
-    l = malloc(sizeof *l);
-    if(l == NULL) {
+    screenshooter = malloc(sizeof(struct ivi_screenshooter));
+    if(screenshooter == NULL) {
         wl_resource_post_no_memory(resource);
         return;
     }
 
-    l->screenshot =
-        wl_resource_create(client, &ivi_screenshot_interface, 1, id);
+    screenshooter->screenshot = wl_resource_create(client, 
+            &ivi_screenshot_interface, 2, id);
 
-    if (l->screenshot == NULL) {
+    if (screenshooter->screenshot == NULL) {
         wl_resource_post_no_memory(resource);
-        free(l);
-        return;
+        goto free;
     }
 
     if (!iviscrn) {
-        ivi_screenshot_send_error(l->screenshot, IVI_SCREENSHOT_ERROR_NO_OUTPUT,
-                                  "the output is already destroyed");
-        wl_resource_destroy(l->screenshot);
-        free(l);
-        return;
+        ivi_screenshot_send_error(screenshooter->screenshot,
+                IVI_SCREENSHOT_ERROR_NO_OUTPUT,
+                "the output is already destroyed");
+        goto error;
     }
 
-    l->output = iviscrn->output;
+    screenshooter->output = iviscrn->output;
+    buffer = weston_buffer_from_resource
+            (screenshooter->output->compositor, buffer_resource);
 
-    wl_resource_set_implementation(l->screenshot, NULL, l,
-                                   screenshot_frame_listener_destroy);
-    l->output_destroyed.notify = screenshot_output_destroyed;
-    wl_signal_add(&iviscrn->output->destroy_signal, &l->output_destroyed);
-    l->frame_listener.notify = controller_screenshot_notify;
-    wl_signal_add(&iviscrn->output->frame_signal, &l->frame_listener);
-    iviscrn->output->disable_planes++;
-    ivi_weston_output_damage(iviscrn->output);
+    if (buffer == NULL) {
+        ivi_screenshot_send_error(screenshooter->screenshot, 
+                IVI_SCREENSHOT_ERROR_BAD_BUFFER, "bad buffer input");
+        goto error;
+    }
+
+    wl_resource_set_implementation(screenshooter->screenshot, NULL, 
+            screenshooter, controller_screenshoot_destroy);
+    weston_screenshooter_shoot(screenshooter->output, buffer, 
+            controller_screenshooter_done, screenshooter);
+    return;
+
+error:
+    wl_resource_destroy(screenshooter->screenshot);
+free:
+    free(screenshooter);
 }
 
 static void
@@ -1429,13 +1289,13 @@ controller_screen_get(struct wl_client *client,
     int32_t layer_count, i;
     uint32_t id;
 
-    lyt = iviscrn->shell->interface;
-
     if (!iviscrn) {
         ivi_wm_screen_send_error(resource, IVI_WM_SCREEN_ERROR_NO_SCREEN,
                                  "the output is already destroyed");
         return;
     }
+
+    lyt = iviscrn->shell->interface;
 
     if (param & IVI_WM_PARAM_RENDER_ORDER) {
         lyt->get_layers_on_screen(iviscrn->output, &layer_count, &layer_list);
@@ -1543,6 +1403,15 @@ bind_ivi_controller(struct wl_client *client, void *data,
     struct ivisurface *ivisurf;
     struct ivilayer *ivilayer;
 
+    /* Version 2 of ivi-wm is not compatible with older versions.
+     * Don't allow to binding if client is trying with older versions */
+    if (version < 2) {
+        wl_client_post_implementation_error(client,
+                "Current version (2) is not compatible with binding version (%d)",
+                version);
+        return;
+    }
+
     controller = calloc(1, sizeof *controller);
     if (controller == NULL) {
         wl_client_post_no_memory(client);
@@ -1550,7 +1419,7 @@ bind_ivi_controller(struct wl_client *client, void *data,
     }
 
     controller->resource =
-        wl_resource_create(client, &ivi_wm_interface, 1, id);
+        wl_resource_create(client, &ivi_wm_interface, version, id);
     if (controller->resource == NULL) {
         wl_client_post_no_memory(client);
         free(controller);
@@ -1650,7 +1519,7 @@ output_destroyed_event(struct wl_listener *listener, void *data)
 static void
 output_resized_event(struct wl_listener *listener, void *data)
 {
-    struct ivishell *shell = wl_container_of(listener, shell, output_destroyed);
+    struct ivishell *shell = wl_container_of(listener, shell, output_resized);
 
     if (shell->bkgnd_view && shell->client)
         set_bkgnd_surface_prop(shell);
@@ -1782,7 +1651,7 @@ layer_event_remove(struct wl_listener *listener, void *data)
     struct ivi_layout_layer *layout_layer =
            (struct ivi_layout_layer *) data;
     uint32_t id_layer = 0;
-    struct notification *not, *next;
+    struct notification *noti, *next;
 
     ivilayer = get_layer(&shell->list_layer, layout_layer);
     if (ivilayer == NULL) {
@@ -1790,11 +1659,11 @@ layer_event_remove(struct wl_listener *listener, void *data)
         return;
     }
 
-    wl_list_for_each_safe(not, next, &ivilayer->notification_list, layout_link)
+    wl_list_for_each_safe(noti, next, &ivilayer->notification_list, layout_link)
     {
-        wl_list_remove(&not->link);
-        wl_list_remove(&not->layout_link);
-        free(not);
+        wl_list_remove(&noti->link);
+        wl_list_remove(&noti->layout_link);
+        free(noti);
     }
 
     wl_list_remove(&ivilayer->link);
@@ -1809,6 +1678,17 @@ layer_event_remove(struct wl_listener *listener, void *data)
     }
 }
 
+static bool
+surface_is_desktop_surface(struct ivishell *shell,
+        struct ivi_layout_surface *layout_surface)
+{
+    struct weston_surface *weston_surface =
+            shell->interface->surface_get_weston_surface(layout_surface);
+    struct weston_desktop_surface *wds =
+            weston_surface_get_desktop_surface(weston_surface);
+
+     return (wds != NULL);
+}
 
 static void
 surface_event_create(struct wl_listener *listener, void *data)
@@ -1822,6 +1702,14 @@ surface_event_create(struct wl_listener *listener, void *data)
 
     id_surface = lyt->get_id_of_surface(layout_surface);
 
+    if ((id_surface == IVI_INVALID_ID) &&
+            surface_is_desktop_surface(shell, layout_surface)) {
+        wl_signal_emit(&shell->id_allocation_request_signal, layout_surface);
+
+        /* Trying to get surface_id after allocated id*/
+        id_surface = lyt->get_id_of_surface(layout_surface);
+    }
+
     ivisurf = create_surface(shell, layout_surface, id_surface);
     if (ivisurf == NULL) {
         weston_log("failed to create surface");
@@ -1833,47 +1721,71 @@ surface_event_create(struct wl_listener *listener, void *data)
 }
 
 static void
-surface_event_remove(struct wl_listener *listener, void *data)
+remove_common_surface(struct ivisurface *ivisurf)
 {
-    struct ivishell *shell = wl_container_of(listener, shell, surface_removed);
-    struct ivicontroller *controller = NULL;
-    struct ivisurface *ivisurf = NULL;
-    struct ivi_layout_surface *layout_surface =
-           (struct ivi_layout_surface *) data;
-    uint32_t id_surface = 0;
-    struct notification *not, *next;
+    struct notification *noti, *next;
 
-    ivisurf = get_surface(&shell->list_surface, layout_surface);
-    if (ivisurf == NULL) {
-        weston_log("id_surface is not created yet\n");
-        return;
+    wl_list_for_each_safe(noti, next, &ivisurf->notification_list, layout_link) {
+        wl_list_remove(&noti->link);
+        wl_list_remove(&noti->layout_link);
+        free(noti);
     }
 
-    wl_signal_emit(&shell->ivisurface_removed_signal, ivisurf);
-    wl_list_for_each_safe(not, next, &ivisurf->notification_list, layout_link)
-    {
-        wl_list_remove(&not->link);
-        wl_list_remove(&not->layout_link);
-        free(not);
-    }
-
-    wl_list_remove(&ivisurf->link);
-    wl_list_remove(&ivisurf->property_changed.link);
     wl_list_remove(&ivisurf->committed.link);
     free(ivisurf);
+}
 
-    id_surface = shell->interface->get_id_of_surface(layout_surface);
-
-    if ((shell->bkgnd_surface_id == (int32_t)id_surface) &&
-         shell->bkgnd_view) {
+static void 
+remove_bkgnd_surface(struct ivishell *shell, struct ivisurface *ivisurf)
+{
+    if (shell->bkgnd_view) {
         weston_layer_entry_remove(&shell->bkgnd_view->layer_link);
         weston_view_destroy(shell->bkgnd_view);
+        shell->bkgnd_view = NULL;
     }
+
+    remove_common_surface(ivisurf);
+    shell->bkgnd_surface = NULL;
+}
+
+static void 
+remove_ivi_surface(struct ivishell *shell,
+        struct ivisurface *ivisurf, uint32_t id_surface)
+{
+    struct ivicontroller *controller = NULL;
+
+    wl_signal_emit(&shell->ivisurface_removed_signal, ivisurf);
 
     wl_list_for_each(controller, &shell->list_controller, link) {
         if (controller->resource)
             ivi_wm_send_surface_destroyed(controller->resource, id_surface);
     }
+
+    wl_list_remove(&ivisurf->link);
+    wl_list_remove(&ivisurf->property_changed.link);
+    remove_common_surface(ivisurf);
+}
+
+static void
+surface_event_remove(struct wl_listener *listener, void *data)
+{
+    struct ivishell *shell = wl_container_of(listener, shell, surface_removed);
+    struct ivisurface *ivisurf = NULL;
+    struct ivi_layout_surface *layout_surface =
+           (struct ivi_layout_surface *) data;
+    uint32_t id_surface = 0;
+
+    ivisurf = get_surface(&shell->list_surface, layout_surface);
+    id_surface = shell->interface->get_id_of_surface(layout_surface);
+
+    if (ivisurf == NULL) {
+        if (shell->bkgnd_surface_id == (int32_t)id_surface)
+            remove_bkgnd_surface(shell, shell->bkgnd_surface);
+        else
+            weston_log("id_surface is not created yet\n");
+    }
+    else
+        remove_ivi_surface(shell, ivisurf, id_surface);
 }
 
 static void
@@ -1885,28 +1797,22 @@ surface_event_configure(struct wl_listener *listener, void *data)
     struct ivi_layout_surface *layout_surface =
            (struct ivi_layout_surface *) data;
     struct ivicontroller *ctrl;
-    struct notification *not;
+    struct notification *noti;
     uint32_t surface_id;
     struct weston_surface *w_surface;
 
+    w_surface = lyt->surface_get_weston_surface(layout_surface);
     surface_id = lyt->get_id_of_surface(layout_surface);
+
     if (shell->bkgnd_surface_id == (int32_t)surface_id) {
-        float red, green, blue, alpha;
 
         if (!shell->bkgnd_view) {
-            w_surface = lyt->surface_get_weston_surface(layout_surface);
-
-            alpha = ((shell->bkgnd_color >> 24) & 0xFF) / 255.0F;
-            red = ((shell->bkgnd_color >> 16) & 0xFF) / 255.0F;
-            green = ((shell->bkgnd_color >> 8) & 0xFF) / 255.0F;
-            blue = (shell->bkgnd_color & 0xFF) / 255.0F;
-
-            weston_surface_set_color(w_surface, red, green, blue, alpha);
-
             wl_list_init(&shell->bkgnd_transform.link);
             shell->bkgnd_view = weston_view_create(w_surface);
             weston_layer_entry_insert(&shell->bkgnd_layer.view_list,
                                       &shell->bkgnd_view->layer_link);
+            weston_surface_map(w_surface);
+            shell->bkgnd_view->is_mapped = true;
         }
 
         set_bkgnd_surface_prop(shell);
@@ -1919,8 +1825,13 @@ surface_event_configure(struct wl_listener *listener, void *data)
         return;
     }
 
+    /* ivi-controller only care the surface configured event when
+     * it has changed the size. Doesn't handle the id-agent sets
+     * the id of surface.*/
+    if (!(ivisurf->prop->event_mask & IVI_NOTIFICATION_CONFIGURE))
+        return;
+
     if (ivisurf->type == IVI_WM_SURFACE_TYPE_DESKTOP) {
-        w_surface = lyt->surface_get_weston_surface(layout_surface);
         lyt->surface_set_destination_rectangle(layout_surface,
                                                ivisurf->prop->dest_x,
                                                ivisurf->prop->dest_y,
@@ -1933,12 +1844,27 @@ surface_event_configure(struct wl_listener *listener, void *data)
                                           w_surface->height);
         lyt->commit_changes();
     }
+    else {
+        /* Surface has attached an invaild buffer, then it attachs
+         * again with a vaild buffer. This case, allow to rebuild the view list.*/
+        if ((weston_surface_has_content(w_surface)) &&
+                !weston_surface_is_mapped(w_surface))
+            lyt->commit_current();
+    }
 
-    wl_list_for_each(not, &ivisurf->notification_list, layout_link) {
-        ctrl = wl_resource_get_user_data(not->resource);
+    wl_list_for_each(noti, &ivisurf->notification_list, layout_link) {
+        ctrl = wl_resource_get_user_data(noti->resource);
         send_surface_event(ctrl, ivisurf->layout_surface, surface_id, ivisurf->prop,
                            IVI_NOTIFICATION_CONFIGURE);
     }
+}
+
+static void
+desktop_surface_event_configure(struct wl_listener *listener, void *data)
+{
+    struct ivishell *shell = wl_container_of(listener, shell,
+            desktop_surface_configured);
+    surface_event_configure(&shell->surface_configured, data);
 }
 
 static int32_t
@@ -1950,13 +1876,8 @@ check_layout_layers(struct ivishell *shell)
     uint32_t id_layer = 0;
     int32_t length = 0;
     int32_t i = 0;
-    int32_t ret = 0;
 
-    ret = lyt->get_layers(&length, &pArray);
-    if(ret != 0) {
-        weston_log("failed to get layers at check_layout_layers\n");
-        return -1;
-    }
+    lyt->get_layers(&length, &pArray);
 
     if (length == 0) {
         /* if length is 0, pArray doesn't need to free.*/
@@ -1986,13 +1907,8 @@ check_layout_surfaces(struct ivishell *shell)
     uint32_t id_surface = 0;
     int32_t length = 0;
     int32_t i = 0;
-    int32_t ret = 0;
 
-    ret = lyt->get_surfaces(&length, &pArray);
-    if(ret != 0) {
-        weston_log("failed to get surfaces at check_layout_surfaces\n");
-        return -1;
-    }
+    lyt->get_surfaces(&length, &pArray);
 
     if (length == 0) {
         /* if length is 0, pArray doesn't need to free.*/
@@ -2063,7 +1979,7 @@ get_config(struct weston_compositor *compositor, struct ivishell *shell)
 
 	weston_config_section_get_bool(section,
 	                   "enable-cursor",
-	                   &shell->enable_cursor, 0);
+	                   &shell->enable_cursor, false);
 
 	wl_array_init(&shell->screen_ids);
 
@@ -2119,6 +2035,7 @@ ivi_shell_destroy(struct wl_listener *listener, void *data)
 	wl_list_remove(&shell->output_destroyed.link);
 	wl_list_remove(&shell->output_resized.link);
 
+	wl_list_remove(&shell->desktop_surface_configured.link);
 	wl_list_remove(&shell->surface_configured.link);
 	wl_list_remove(&shell->surface_removed.link);
 	wl_list_remove(&shell->surface_created.link);
@@ -2183,10 +2100,12 @@ init_ivi_shell(struct weston_compositor *ec, struct ivishell *shell)
     shell->surface_created.notify = surface_event_create;
     shell->surface_removed.notify = surface_event_remove;
     shell->surface_configured.notify = surface_event_configure;
+    shell->desktop_surface_configured.notify = desktop_surface_event_configure;
 
     lyt->add_listener_create_surface(&shell->surface_created);
     lyt->add_listener_remove_surface(&shell->surface_removed);
     lyt->add_listener_configure_surface(&shell->surface_configured);
+    lyt->add_listener_configure_desktop_surface(&shell->desktop_surface_configured);
 
     shell->output_created.notify = output_created_event;
     shell->output_destroyed.notify = output_destroyed_event;
@@ -2196,6 +2115,7 @@ init_ivi_shell(struct weston_compositor *ec, struct ivishell *shell)
     wl_signal_add(&ec->output_destroyed_signal, &shell->output_destroyed);
     wl_signal_add(&ec->output_resized_signal, &shell->output_resized);
 
+    wl_signal_init(&shell->id_allocation_request_signal);
     wl_signal_init(&shell->ivisurface_created_signal);
     wl_signal_init(&shell->ivisurface_removed_signal);
 }
@@ -2204,7 +2124,7 @@ int
 setup_ivi_controller_server(struct weston_compositor *compositor,
                             struct ivishell *shell)
 {
-    if (wl_global_create(compositor->wl_display, &ivi_wm_interface, 1,
+    if (wl_global_create(compositor->wl_display, &ivi_wm_interface, 2,
                          shell, bind_ivi_controller) == NULL) {
         return -1;
     }
@@ -2230,7 +2150,7 @@ load_input_module(struct ivishell *shell)
         return 0;
     }
 
-    input_module_init = wet_load_module_entrypoint(input_module, "input_controller_module_init");
+    input_module_init = weston_load_module(input_module, "input_controller_module_init", MODULEDIR);
     if (!input_module_init)
         return -1;
 
@@ -2265,6 +2185,9 @@ launch_client_process(void *data)
 
     sprintf(option, "%d", shell->bkgnd_surface_id);
     setenv(IVI_CLIENT_SURFACE_ID_ENV_NAME, option, 0x1);
+    sprintf(option, "%d", shell->bkgnd_color);
+    setenv(IVI_CLIENT_BKGND_COLOR_ENV_NAME, option, 0x1);
+
     if (shell->debug_scopes) {
         setenv(IVI_CLIENT_DEBUG_SCOPES_ENV_NAME, shell->debug_scopes, 0x1);
         free(shell->debug_scopes);
@@ -2290,8 +2213,7 @@ static int load_id_agent_module(struct ivishell *shell)
     struct weston_config_section *section;
     char *id_agent_module = NULL;
 
-    int (*id_agent_module_init)(struct weston_compositor *compositor,
-            const struct ivi_layout_interface *interface);
+    int (*id_agent_module_init)(struct ivishell *shell);
 
     section = weston_config_get_section(config, "ivi-shell", NULL, NULL);
 
@@ -2302,11 +2224,11 @@ static int load_id_agent_module(struct ivishell *shell)
         return 0;
     }
 
-    id_agent_module_init = wet_load_module_entrypoint(id_agent_module, "id_agent_module_init");
+    id_agent_module_init = weston_load_module(id_agent_module, "id_agent_module_init", MODULEDIR);
     if (!id_agent_module_init)
         return -1;
 
-    if (id_agent_module_init(shell->compositor, shell->interface) != 0) {
+    if (id_agent_module_init(shell) != 0) {
         weston_log("ivi-controller: Initialization of id-agent module failed\n");
         return -1;
     }
@@ -2360,12 +2282,6 @@ wet_module_init(struct weston_compositor *compositor,
         free(shell);
         return -1;
     }
-    /* add compositor destroy signal after loading input
-     * modules, to ensure input module is the first one to
-     * de-initialize
-     */
-    shell->destroy_listener.notify = ivi_shell_destroy;
-    wl_signal_add(&compositor->destroy_signal, &shell->destroy_listener);
 
     if (shell->bkgnd_surface_id && shell->ivi_client_name) {
         loop = wl_display_get_event_loop(compositor->wl_display);
@@ -2375,6 +2291,13 @@ wet_module_init(struct weston_compositor *compositor,
     if (load_id_agent_module(shell) < 0) {
         weston_log("ivi-controller: id-agent module not loaded\n");
     }
+
+    /* add ivi-shell destroy signal after loading input
+     * modules and id-agent to ensure ivi-controller module is
+     * the last one to de-initialize
+     */
+    shell->interface->shell_add_destroy_listener_once(
+            &shell->destroy_listener, ivi_shell_destroy);
 
     return 0;
 }

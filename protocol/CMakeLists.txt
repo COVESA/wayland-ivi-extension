@@ -17,7 +17,7 @@
 #
 ############################################################################
 
-cmake_minimum_required (VERSION 2.6)
+cmake_minimum_required (VERSION 2.6...3.22)
 
 project (ivi-application)
 
@@ -70,7 +70,7 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 
 install(
     TARGETS ${PROJECT_NAME}
-    LIBRARY DESTINATION lib${LIB_SUFFIX}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
 
 install(

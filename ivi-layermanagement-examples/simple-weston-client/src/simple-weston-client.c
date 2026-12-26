@@ -29,6 +29,7 @@
 #include <sys/mman.h>
 #include <assert.h>
 #include <pthread.h>
+#include <sys/signalfd.h>
 #include <signal.h>
 #include <poll.h>
 
@@ -62,6 +63,7 @@ typedef struct _BkGndSettings
     uint32_t surface_width;
     uint32_t surface_height;
     uint32_t surface_stride;
+    uint32_t bkgnd_color;
 }BkGndSettingsStruct;
 
 typedef struct _WaylandContext {
@@ -90,6 +92,7 @@ typedef struct _WaylandContext {
     int                     pipefd[2];
 #endif
     uint8_t                 enable_cursor;
+    int                     signal_fd;
 }WaylandContextStruct;
 
 struct debug_stream {
@@ -129,6 +132,12 @@ get_bkgnd_settings_cursor_info(WaylandContextStruct* wlcontext)
         bkgnd_settings->surface_id = strtol(option, &end, 0);
     else
         bkgnd_settings->surface_id = 10;
+
+    option = getenv("IVI_CLIENT_BKGND_COLOR");
+    if(option)
+        bkgnd_settings->bkgnd_color = strtol(option, &end, 0);
+    else
+        bkgnd_settings->bkgnd_color = 0xFF000000;
 
     bkgnd_settings->surface_width = 1;
     bkgnd_settings->surface_height = 1;
@@ -258,7 +267,7 @@ shm_format(void *data, struct wl_shm *wl_shm, uint32_t format)
 }
 
 static struct wl_shm_listener shm_listenter = {
-    shm_format
+    .format = shm_format
 };
 
 static int create_cursors(WaylandContextStruct* wlcontext) {
@@ -383,15 +392,15 @@ PointerHandleAxisDiscrete(void *data, struct wl_pointer *wl_pointer,
 }
 
 static struct wl_pointer_listener pointer_listener = {
-    PointerHandleEnter,
-    PointerHandleLeave,
-    PointerHandleMotion,
-    PointerHandleButton,
-    PointerHandleAxis,
-    PointerHandleFrame,
-    PointerHandleAxisSource,
-    PointerHandleAxisStop,
-    PointerHandleAxisDiscrete
+    .enter = PointerHandleEnter,
+    .leave = PointerHandleLeave,
+    .motion = PointerHandleMotion,
+    .button = PointerHandleButton,
+    .axis = PointerHandleAxis,
+    .frame = PointerHandleFrame,
+    .axis_source = PointerHandleAxisSource,
+    .axis_stop = PointerHandleAxisStop,
+    .axis_discrete = PointerHandleAxisDiscrete
 };
 
 static void
@@ -430,8 +439,8 @@ seat_name(void *data, struct wl_seat *wl_seat, const char *name)
 }
 
 static struct wl_seat_listener seat_Listener = {
-    seat_handle_capabilities,
-    seat_name
+    .capabilities = seat_handle_capabilities,
+    .name = seat_name
 };
 
 #ifdef LIBWESTON_DEBUG_PROTOCOL
@@ -511,8 +520,8 @@ registry_handle_global_remove(void *data, struct wl_registry *registry,
 }
 
 static const struct wl_registry_listener registry_listener = {
-    registry_handle_global,
-    registry_handle_global_remove
+    .global = registry_handle_global,
+    .global_remove = registry_handle_global_remove
 };
 
 int init_wayland_context(WaylandContextStruct* wlcontext)
@@ -653,10 +662,12 @@ create_shm_buffer(WaylandContextStruct* wlcontext)
 int draw_bkgnd_surface(WaylandContextStruct* wlcontext)
 {
     BkGndSettingsStruct *bkgnd_settings = wlcontext->bkgnd_settings;
-    uint32_t* pixels;
-
-    pixels = (uint32_t*)wlcontext->bkgnddata;
-    *pixels = 0x0;
+    /*The buffer size only 4 bytes.
+     * @todo may need to use the cairo lib to set color
+     * keep this simple for review solution.
+    */
+    uint32_t *pixels = (uint32_t*)wlcontext->bkgnddata;
+    *pixels = bkgnd_settings->bkgnd_color;
 
     wl_surface_attach(wlcontext->wlBkgndSurface, wlcontext->wlBkgndBuffer, 0, 0);
     wl_surface_damage(wlcontext->wlBkgndSurface, 0, 0,
@@ -716,15 +727,12 @@ weston_dlt_thread_function(void *data)
     DLT_REGISTER_CONTEXT(weston_dlt_context, ctid, WESTON_DLT_CONTEXT_DESC);
 #endif
     wlcontext = (WaylandContextStruct*)data;
-    /*make the stdin as read end of the pipe*/
-    dup2(wlcontext->pipefd[0], STDIN_FILENO);
-
     while (running && wlcontext->thread_running)
     {
         char str[MAXSTRLEN] = {0};
         int i = -1;
 
-        /* read from std-in(read end of pipe) till newline char*/
+        /* read from read end of pipe till newline char*/
         do {
             i++;
             if(read(wlcontext->pipefd[0], &str[i], 1) < 0)
@@ -751,21 +759,39 @@ weston_dlt_thread_function(void *data)
 #endif
 
 static void
-signal_int(int signum)
+signal_int(int signal_fd)
 {
+    struct signalfd_siginfo fdsi;
+
+    if (read(signal_fd, &fdsi, sizeof(fdsi)) != sizeof(fdsi)) {
+        fprintf(stderr, "reading signalfd failed: %s\n",
+                strerror(errno));
+        return;
+    }
+
+    fprintf(stderr, "simple-weston-client: caught signal %d \n",
+            fdsi.ssi_signo);
+
     running = 0;
 }
 
 static int
-display_poll(struct wl_display *display, short int events)
+display_poll(struct wl_display *display, int signal_fd,
+             short int events)
 {
     int ret;
-    struct pollfd pfd[1];
+    struct pollfd pfd[2];
 
     pfd[0].fd = wl_display_get_fd(display);
     pfd[0].events = events;
+    pfd[1].fd = signal_fd;
+    pfd[1].events = POLLIN;
+
     do {
-        ret = poll(pfd, 1, -1);
+        ret = poll(pfd, 2, -1);
+
+        if (ret > 0 && pfd[1].revents)
+            signal_int(signal_fd);
     } while (ret == -1 && errno == EINTR && running);
 
     if(0 == running)
@@ -779,9 +805,11 @@ display_poll(struct wl_display *display, short int events)
  * the poll is continuing because the generated errno is EINTR,
  * so added running flag also to decide whether to continue polling or not */
 static int
-display_dispatch(struct wl_display *display)
+display_dispatch(WaylandContextStruct *wlcontext)
 {
     int ret;
+    int signal_fd = wlcontext->signal_fd;
+    struct wl_display *display = wlcontext->wl_display;
 
     if (wl_display_prepare_read(display) == -1)
         return wl_display_dispatch_pending(display);
@@ -792,7 +820,7 @@ display_dispatch(struct wl_display *display)
         if (ret != -1 || errno != EAGAIN)
             break;
 
-        if (display_poll(display, POLLOUT) == -1) {
+        if (display_poll(display, signal_fd, POLLOUT) == -1) {
             wl_display_cancel_read(display);
             return -1;
         }
@@ -805,7 +833,7 @@ display_dispatch(struct wl_display *display)
         return -1;
     }
 
-    if (display_poll(display, POLLIN) == -1) {
+    if (display_poll(display, signal_fd, POLLIN) == -1) {
         wl_display_cancel_read(display);
         return -1;
     }
@@ -821,16 +849,28 @@ int main (int argc, const char * argv[])
     WaylandContextStruct* wlcontext;
     BkGndSettingsStruct* bkgnd_settings;
 
-    struct sigaction sigint;
     int ret = 0;
-
-    sigint.sa_handler = signal_int;
-    sigemptyset(&sigint.sa_mask);
-    sigaction(SIGINT, &sigint, NULL);
-    sigaction(SIGTERM, &sigint, NULL);
-    sigaction(SIGSEGV, &sigint, NULL);
+    sigset_t mask;
 
     wlcontext = (WaylandContextStruct*)calloc(1, sizeof(WaylandContextStruct));
+    wlcontext->signal_fd = -1;
+
+    ret = sigemptyset(&mask);
+    sigaddset(&mask, SIGINT);
+    sigaddset(&mask, SIGTERM);
+    ret = sigprocmask(SIG_BLOCK, &mask, NULL);
+    if (ret == -1) {
+        fprintf(stderr, "sigprocmask failed with error '%s'\n",
+                strerror(errno));
+        return -1;
+    }
+
+    wlcontext->signal_fd = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
+    if (wlcontext->signal_fd < 0) {
+        fprintf(stderr, "invalid signalfd file descriptor. error '%s'\n",
+                strerror(errno));
+        goto ErrorSignalFd;
+    }
 
     /*get bkgnd settings and create shm-surface*/
     bkgnd_settings = get_bkgnd_settings_cursor_info(wlcontext);
@@ -842,7 +882,17 @@ int main (int argc, const char * argv[])
     /*init debug stream list*/
     wl_list_init(&wlcontext->stream_list);
     get_debug_streams(wlcontext);
-    wlcontext->debug_fd = STDOUT_FILENO;
+    /* create the pipe to forward the data
+    * pipe[1] - write end
+    * pipe[0] - read end
+    * weston will write to pipe[1] and the
+    * dlt_ctx_thread will read from pipe[0] */
+    if((pipe(wlcontext->pipefd)) < 0) {
+        printf("Error in pipe() processing : %s", strerror(errno));
+        goto ErrorPipe;
+    }
+
+    wlcontext->debug_fd = wlcontext->pipefd[1];
 #else
     fprintf(stderr, "WARNING: weston_debug protocol is not available\n");
 #endif
@@ -862,16 +912,6 @@ int main (int argc, const char * argv[])
 #ifdef LIBWESTON_DEBUG_PROTOCOL
     if (!wl_list_empty(&wlcontext->stream_list) &&
             wlcontext->debug_iface) {
-        /* create the pipe b/w stdout and stdin
-         * stdout - write end
-         * stdin - read end
-         * weston will write to stdout and the
-         * dlt_ctx_thread will read from stdin */
-        if((pipe(wlcontext->pipefd)) < 0)
-            printf("Error in pipe() processing : %s", strerror(errno));
-
-        dup2(wlcontext->pipefd[1], STDOUT_FILENO);
-
         wlcontext->thread_running = 1;
         pthread_create(&wlcontext->dlt_ctx_thread, NULL,
                 weston_dlt_thread_function, wlcontext);
@@ -883,7 +923,7 @@ int main (int argc, const char * argv[])
     draw_bkgnd_surface(wlcontext);
 
     while (running && (ret != -1))
-        ret = display_dispatch(wlcontext->wl_display);
+        ret = display_dispatch(wlcontext);
 
 Error:
 #ifdef LIBWESTON_DEBUG_PROTOCOL
@@ -895,19 +935,22 @@ Error:
 
     if(wlcontext->thread_running)
     {
-        close(wlcontext->pipefd[1]);
-        close(STDOUT_FILENO);
         wlcontext->thread_running = 0;
         pthread_join(wlcontext->dlt_ctx_thread, NULL);
-        close(wlcontext->pipefd[0]);
     }
 #endif
 
     destroy_bkgnd_surface(wlcontext);
 ErrorContext:
     destroy_wayland_context(wlcontext);
-
+#ifdef LIBWESTON_DEBUG_PROTOCOL
+    close(wlcontext->pipefd[0]);
+    close(wlcontext->pipefd[1]);
+ErrorPipe:
+#endif
     free(bkgnd_settings);
+    close(wlcontext->signal_fd);
+ErrorSignalFd:
     free(wlcontext);
 
     return 0;
