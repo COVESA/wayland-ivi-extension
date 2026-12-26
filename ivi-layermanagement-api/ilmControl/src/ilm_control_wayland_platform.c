@@ -707,7 +707,9 @@ wm_screen_listener_connector_name(void *data, struct ivi_wm_screen *controller,
     struct screen_context *ctx_screen = data;
     (void) controller;
 
-    strcpy(ctx_screen->prop.connectorName, connector_name);
+    strncpy(ctx_screen->prop.connectorName, connector_name,
+            sizeof(ctx_screen->prop.connectorName) - 1);
+    ctx_screen->prop.connectorName[sizeof(ctx_screen->prop.connectorName) - 1] = '\0';
 }
 
 static void
