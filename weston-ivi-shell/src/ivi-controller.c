@@ -530,10 +530,14 @@ send_surface_stats(struct ivicontroller *ctrl,
     uid_t uid;
     gid_t gid;
 
-    ivisurf = get_surface(&ctrl->shell->list_surface, layout_surface);
-
     /* Get pid that creates surface */
     surface = lyt->surface_get_weston_surface(layout_surface);
+    if (!surface || !surface->resource)
+        return;
+
+    ivisurf = get_surface(&ctrl->shell->list_surface, layout_surface);
+    if (!ivisurf)
+        return;
 
     target_client = wl_resource_get_client(surface->resource);
 
